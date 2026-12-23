@@ -218,9 +218,9 @@ side by side with the first. The shared `ufw`/`fail2ban` state and the shared ng
 ## harden.sh
 
 ```
-sudo deploy/harden.sh                    # box-wide hardening only
-sudo deploy/harden.sh --dry-run          # preview every action, change nothing
-sudo deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/harden.sh                    # box-wide hardening only
+sudo /usr/local/lib/rivetit/deploy/harden.sh --dry-run          # preview every action, change nothing
+sudo /usr/local/lib/rivetit/deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
     --ssl-cert /etc/ssl/certs/rivetit.example.com.crt \
     --ssl-cert-key /etc/ssl/private/rivetit.example.com.key
                                           # also (re)render that vhost hardened
@@ -262,7 +262,7 @@ you'll only actually pick up the two extra steps `install.sh` doesn't do itself:
 
 ```bash
 sudo deploy/install.sh --domain=rivetit.example.com ...
-sudo deploy/harden.sh
+sudo /usr/local/lib/rivetit/deploy/harden.sh
 ```
 
 `harden.sh` is also the right tool, entirely on its own, for a company that already has
@@ -559,18 +559,20 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > backup, a FAILED backup run in Administration > Backup). The systemd backup and restore-drill units installed by older versions
 > still point into the web folder, so **the nightly backup stops until you do this once on the server**:
 >
+`"$d"` is the fresh download from [Running the server tools as root](../docs/DEPLOYMENT.md#running-the-server-tools-as-root).
+
 > ```bash
-> sudo deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
+> bash "$d"/deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
 > sudo systemctl daemon-reload
 > ```
 >
 > `deploy/update.sh` (run it from `/usr/local/lib/rivetit/deploy/update.sh`: as root it **refuses to run from the web folder**) detects units that
 > still point into the app tree, prints a loud warning and repoints them at the root-owned copy. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
-> commands above. After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
+> commands above. A copy installed from release 26.10.91 or earlier cannot do this on the standard git of Ubuntu 22.04 and 24.04: replace it with a fresh download first ([Running the server tools as root](../docs/DEPLOYMENT.md#running-the-server-tools-as-root)). After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
-> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> `bash "$d"/deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
@@ -584,7 +586,7 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> bash "$d"/deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 
@@ -627,7 +629,7 @@ template and imports `db.sql`, so it starts in the finished state.
    still open, so the defect is not actually closed; after it lands, the authenticated endpoints are the
    only way to the bytes. The block is already in `templates/rivetit-locations.conf`, so instances
    built by `install.sh` from this version have it; an existing hand-maintained vhost (or a shared
-   `snippets/` include) gets it with `sudo deploy/apply-web-routes.sh --domain <domain>` (see
+   `snippets/` include) gets it with `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>` (see
    [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md)); by hand it is:
 
    ```nginx
@@ -656,11 +658,11 @@ installs the shared routes file, runs `nginx -t`, reloads only if it passes and 
 otherwise. Nothing from the app tree runs as root (the PHP analysis is dropped to the unprivileged user, and
 root validates its output strictly), and a human confirms the diff (`y/N`, or `--yes-diff-sha <hash>` from a
 `--dry-run`). Idempotent; `--dry-run` shows a diff, `--check` exits 2 when out of date. `update.sh` only
-checks (dry run, from a root-owned copy) and prints the command; `--install-root-copy` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
+checks (dry run, from a root-owned copy) and prints the command; `install-trusted-tooling.sh` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
 
 ```bash
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
 ```
 
 ## Security model

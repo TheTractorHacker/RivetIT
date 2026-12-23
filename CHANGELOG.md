@@ -5,6 +5,9 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Web server routes:** `apply-web-routes.sh --install-root-copy` was removed and now changes nothing. The routes tool is part of the root-owned copy of the tools, which replaces a copy the old option made (docs/DEPLOYMENT.md, "Running the server tools as root").
+- **Older root tools:** tools installed from 26.10.91 or earlier cannot refresh themselves with `update.sh --refresh-tooling` on the standard git of Ubuntu 22.04 and 24.04. The Update and Backup pages now show the fresh-download commands for them instead.
+- **Server commands:** every instruction now starts server tools from the root-owned copy or from a fresh download made by root. The tool installer and the build host setup refuse to run as root from a folder another account owns. The build host setup needs `--app-dir` when started from the root-owned copy.
 - **Restore:** a wrong backup passphrase is now reported as wrong every time, and the restore stops before anything changes.
 - **Root tools:** commands started as the web user no longer inherit the locks of the tools, and a failed `--enable` never puts the old tools back while a backup or restore is running. Group write also counts when another account gets the group through a second group of the same id, a running service or a service configuration.
 - **Updates from the command line:** git, composer and the database update now write files without group write access (on Ubuntu, `sudo -u www-data` left files group-writable). Group write access on the app's files and `.git` folder now counts only when another account actually gets it. The "Git guard" message of the tool installer names what it found and no longer advises a fresh installation for the app's own group-writable files.

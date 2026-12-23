@@ -10,7 +10,7 @@ why the kiosk fleet-link rule was still missing there.
 Now there is **one shared routes file** and **one command** that keeps every server on it.
 
 ```bash
-sudo /var/www/<app>/deploy/apply-web-routes.sh --domain <your domain>
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <your domain>
 ```
 
 It shows you the exact diff it would make and asks `y/N` before touching anything (add `--dry-run` to only look).
@@ -73,23 +73,22 @@ or installed templates from there, a compromised web user could get root. So:
    `--yes-diff-sha`.
 5. **The script file itself** is the one piece of code that runs as root. If a non-root account can write it (or
    its parent directories), an interactive run warns, and an unattended run refuses unless you pass
-   `--allow-untrusted-script` after reviewing it. `sudo deploy/apply-web-routes.sh --check-trust <path>` tells you
+   `--allow-untrusted-script` after reviewing it. `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --check-trust <path>` tells you
    whether a path is root-owned with no group/world write bit anywhere up the tree.
 
-### Root-owned copy (recommended where the app tree is web-writable)
+### Root-owned copy (the normal way)
+
+`install-trusted-tooling.sh` puts this script in the root-owned copy with the rest of `deploy/`
+([Running the server tools as root](DEPLOYMENT.md#running-the-server-tools-as-root)). Run that one:
 
 ```bash
-sudo deploy/apply-web-routes.sh --install-root-copy --dry-run            # lists the six files with their sha256
-sudo deploy/apply-web-routes.sh --install-root-copy --yes-diff-sha <hash>
-sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>  # run THAT copy from now on
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>
 ```
 
-It copies the script, the tool, the registry/converter classes and the routes template to `/usr/local/lib/rivetit/`
-(root-owned, `755`/`644`; it refuses symlinked sources). Trade-off: that copy is **only as fresh as the last
-root-run install**: after an update that changes a route, the installed template is the old one until you re-run
-`--install-root-copy` (that is a deliberate, reviewed step, which is the point). `update.sh` uses this copy, or a
-root-owned checkout, to do a **dry run only** and tell you whether routes are out of date. With a web-writable
-tree and no root copy it prints the command and does nothing.
+This is the only way to install it. The copy is refreshed with the rest of the tools (see the same section), and `update.sh`
+uses it, or a root-owned checkout, to do a **dry run only** and tell you whether routes are out of date. Without either it
+prints the command and does nothing. The older `--install-root-copy` option was removed: it now changes nothing. A copy it
+made is replaced when the tools are installed or refreshed.
 
 ## What the command does
 
@@ -124,15 +123,15 @@ Exit codes: `0` done / already current, `1` failed (nothing half-done; the messa
 `2` `--check` found the routes out of date, `3` done, but at least one vhost needs the manual steps printed.
 
 Options: `--dry-run` (unified diff and `DIFF-SHA`, changes nothing), `--yes-diff-sha HASH`, `--yes`, `--check`
-(monitoring: exit 2 when out of date), `--rollback DIR`, `--install-root-copy`, `--allow-untrusted-script`, `--php-sock PATH`, `--php-sock-for FILE=PATH`, `--hsts direct|proxy`, `--snippet-dir DIR`,
+(monitoring: exit 2 when out of date), `--rollback DIR`, `--allow-untrusted-script`, `--php-sock PATH`, `--php-sock-for FILE=PATH`, `--hsts direct|proxy`, `--snippet-dir DIR`,
 `--legacy-snippet NAME`, `--backup-dir DIR`; see `--help`. It must run as root and refuses to run as
 `www-data` (the web user must never be able to rewrite nginx; nothing in the app can).
 
 ### Several sites sharing one routes file (the beta box)
 
 ```bash
-sudo deploy/apply-web-routes.sh --all --dry-run            # prints the diff and DIFF-SHA
-sudo deploy/apply-web-routes.sh --all --yes-diff-sha <hash>
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --all --dry-run            # prints the diff and DIFF-SHA
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --all --yes-diff-sha <hash>
 ```
 
 Each vhost keeps its own `set $rivetit_php` line, so sites on different PHP versions work from one file;
@@ -146,7 +145,7 @@ while the others convert; give it its socket and run again.
 Every run prints its backup folder. To undo a run, files and all, then test and reload:
 
 ```bash
-sudo deploy/apply-web-routes.sh --rollback /var/backups/rivetit/nginx-20261014-101500
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --rollback /var/backups/rivetit/nginx-20261014-101500
 ```
 
 (or copy the files back from `<backup>/files/` by hand; `MANIFEST` lists what was changed and which files
@@ -252,7 +251,7 @@ firewall) does not return a plain 404 for an unknown address. Routes with no pro
 "none" in the table: the internal training-media location, the login rate limit, the API front controllers, ...)
 are those a harmless request cannot tell from the fallback; the `--check` file comparison still covers them.
 
-For monitoring, `sudo deploy/apply-web-routes.sh --domain <domain> --check` exits non-zero when out of date.
+For monitoring, `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain> --check` exits non-zero when out of date.
 
 ## Troubleshooting
 
@@ -269,7 +268,7 @@ For monitoring, `sudo deploy/apply-web-routes.sh --domain <domain> --check` exit
   answer for the domain, or a proxy in front rewrites the answers).
 * **The PHP socket warning**: the path in `set $rivetit_php` does not exist on this machine. Check
   `ls /run/php/` and pass `--php-sock`.
-* **A PHP upgrade moved the socket**: `sudo deploy/apply-web-routes.sh --domain <d> --php-sock /run/php/php8.5-fpm.sock`.
+* **A PHP upgrade moved the socket**: `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <d> --php-sock /run/php/php8.5-fpm.sock`.
 
 ## Behaviour notes (what moved when the rules became shared)
 
@@ -293,11 +292,7 @@ private nginx and asking 79 questions (status and every header identical). Two d
 
 * The web application only ever reads the routes file and writes a small cache file in the temp directory; nothing
   in the app can change nginx.
-* `apply-web-routes.sh` is root code. Run it from a root-owned location where you can (see above); on a box with a
-  web-writable tree, read the script (or `git diff` it against a trusted checkout) before running it, and prefer
-  `--install-root-copy`.
-* Left as it is, deliberately: `deploy/update.sh`, `install.sh` and `harden.sh` are themselves root-run scripts in
-  the same tree and carry the same exposure as before; this change only stops the new web-routes tool from
-  adding to it. The validator checks what the tool produced against the registry, not the registry's own
+* `apply-web-routes.sh` is root code. Run it from the root-owned copy of the tools (see above).
+* The validator checks what the tool produced against the registry, not the registry's own
   semantics: a hostile registry can only name locations, never widen the directive allow-list, and every change
   is in the diff a human confirms.

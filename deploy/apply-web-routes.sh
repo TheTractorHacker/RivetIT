@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT - apply-web-routes.sh: keep the web server's routes (nginx) in step with the app, with ONE command, so nobody
 # ever hand-edits nginx again.
 #
-#   sudo deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run     # read the diff
-#   sudo deploy/apply-web-routes.sh --domain rivetit.example.com --yes-diff-sha <hash printed by the dry run>
+#   sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run     # read the diff
+#   sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --yes-diff-sha <hash printed by the dry run>
 #
 # TRUST MODEL (read this once). This script runs as root, but the app tree it lives in is owned by the web user on most
 # installs, so NOTHING from the app tree is ever executed as root:
@@ -17,8 +36,8 @@ set -euo pipefail
 #     managed block);
 #   - root then shows you the diff and asks you to confirm it, takes the backup, writes, runs nginx -t, reloads, and rolls
 #     everything back on any failure. This script sources and executes no other file from the app tree.
-# The one thing that must be trustworthy is this script itself. On a box where the app tree is web-writable, install a
-# root-owned copy once and run that:   sudo deploy/apply-web-routes.sh --install-root-copy   (see docs/WEB_ROUTES.md).
+# The one thing that must be trustworthy is this script itself. Run it from the root-owned copy of the tools
+# (docs/DEPLOYMENT.md, "Running the server tools as root"; see also docs/WEB_ROUTES.md).
 #
 # What it does, in order:
 #   1. finds the nginx vhost(s) for the domain (or the ones you name);
@@ -46,13 +65,11 @@ set -euo pipefail
 #   (neither: an interactive terminal shows the diff and asks y/N; without a terminal the run is refused)
 #   --check              change nothing; exit 2 if the routes are out of date (for monitoring), 0 if current
 #   --rollback DIR       put back the files saved in a previous run's backup folder, then test and reload
-#   --install-root-copy  copy this script, the tool, the registry and the routes template to /usr/local/lib/rivetit (root-owned)
 #   --allow-untrusted-script   run although this script file is writable by non-root (you reviewed it)
 #   --check-trust PATH   print whether PATH and all its parent directories are root-owned and not group/world writable
 #   --help
 # Advanced / testing (a non-default --nginx-dir never reloads the real nginx unless --reload-cmd says so):
 #   --nginx-dir DIR  --nginx-conf FILE  --nginx-bin PATH  --reload-cmd "CMD ARGS"  --routes-file FILE  --state-dir DIR
-#   --root-copy-dir DIR
 #
 # Exit codes: 0 done or already current; 1 failed or refused (anything half-done was rolled back; the message says what to
 #             look at); 2 --check: routes are out of date; 3 done, but at least one vhost needs the manual steps printed.
@@ -100,7 +117,6 @@ CHECK=0
 YES=0
 YES_SHA=""
 ROLLBACK_FROM=""
-INSTALL_COPY=0
 ALLOW_UNTRUSTED=0
 CHECK_TRUST=""
 NGINX_CONF=""
@@ -152,11 +168,10 @@ parse_args() {
             --yes-diff-sha) need_val "$@"; YES_SHA="$2"; shift 2 ;;
             --rollback=*) ROLLBACK_FROM="${1#*=}"; shift ;;
             --rollback) need_val "$@"; ROLLBACK_FROM="$2"; shift 2 ;;
-            --install-root-copy) INSTALL_COPY=1; shift ;;
+            # removed: it built a second kind of root-owned copy; the tools are installed one way only
+            --install-root-copy) die "--install-root-copy was removed; nothing was changed. How to install the root-owned copy of the tools: docs/DEPLOYMENT.md, \"Running the server tools as root\"." ;;
             --allow-untrusted-script) ALLOW_UNTRUSTED=1; shift ;;
             --check-trust) need_val "$@"; CHECK_TRUST="$2"; shift 2 ;;
-            --root-copy-dir=*) TRUSTED_COPY_DIR="${1#*=}"; shift ;;
-            --root-copy-dir) need_val "$@"; TRUSTED_COPY_DIR="$2"; shift 2 ;;
             --state-dir=*) STATE_DIR="${1#*=}"; shift ;;
             --state-dir) need_val "$@"; STATE_DIR="$2"; shift 2 ;;
             --nginx-dir=*) NGINX_DIR="${1#*=}"; shift ;;
@@ -206,7 +221,7 @@ rivetit_path_trusted() {
 test_mode() {   # a non-root run is allowed ONLY on private copies, never against the real /etc/nginx
     [[ "${RIVETIT_ROUTES_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && "${NGINX_DIR%/}" != "/etc/nginx" \
        && "${SNIPPET_DIR}" != /etc/nginx/* && "${BACKUP_DIR}" != /var/backups/* && "${ROLLBACK_FROM:-x}" != /var/backups/* \
-       && "${STATE_DIR}" != /var/lib/* && ( "${INSTALL_COPY}" -eq 0 || "${TRUSTED_COPY_DIR}" != /usr/* ) ]]
+       && "${STATE_DIR}" != /var/lib/* ]]
 }
 
 check_caller() {
@@ -217,7 +232,7 @@ check_caller() {
     fi
     [[ "${EUID}" -eq 0 ]] && return 0
     test_mode && return 0
-    die "This script changes the web server's configuration and must be run as root. Re-run with: sudo $0 $*"
+    die "This script changes the web server's configuration and must be run as root. Re-run with: sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh $*"
 }
 
 # This file is the one piece of code that runs as root. If a non-root account can modify it, say so; refuse when nobody is there to see.
@@ -228,10 +243,10 @@ check_self_trust() {
     if [[ "${ALLOW_UNTRUSTED}" -eq 1 ]]; then warn "Running this script although it is not root-protected (${why}), as you asked."; return 0; fi
     if [[ -t 0 && -t 1 ]]; then
         warn "This copy of the script is not root-protected (${why}), so whoever can write there can change what runs as root."
-        warn "Prefer a root-owned copy:  sudo ${SCRIPT_PATH} --install-root-copy   then run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh"
+        warn "Prefer the root-owned copy: ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh (to make it: docs/DEPLOYMENT.md, Running the server tools as root)."
         return 0
     fi
-    die "Refusing to run unattended from a copy that is not root-protected (${why}). Run: sudo ${SCRIPT_PATH} --install-root-copy, then run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh. (Or pass --allow-untrusted-script if you have reviewed this file.)"
+    die "Refusing to run unattended from a copy that is not root-protected (${why}). Run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh instead (to make it: docs/DEPLOYMENT.md, Running the server tools as root). (Or pass --allow-untrusted-script if you have reviewed this file.)"
 }
 
 # ---------------------------------------------------------------------------
@@ -610,39 +625,6 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# install a root-owned copy (the trust anchor on boxes where the app tree is writable by the web user)
-# ---------------------------------------------------------------------------
-install_root_copy() {
-    local -a rel=(deploy/apply-web-routes.sh deploy/lib/web_routes_tool.php src/Ops/NginxConf.php src/Ops/WebRoutes.php src/Ops/WebRoutesConverter.php "deploy/templates/${ROUTES_BASENAME}")
-    local f manifest hash why
-    manifest=""
-    for f in "${rel[@]}"; do
-        [[ -f "${APP_ROOT_DIR}/${f}" && ! -L "${APP_ROOT_DIR}/${f}" ]] || die "${APP_ROOT_DIR}/${f} is missing or a symlink; refusing to copy."
-        manifest+="$(sha256sum -- "${APP_ROOT_DIR}/${f}" | cut -d' ' -f1)  ${f}"$'\n'
-    done
-    printf '%s' "${manifest}"
-    hash="$(printf '%s' "${manifest}" | sha_of)"
-    echo "DIFF-SHA: ${hash}"
-    info "These files will be copied, as root-owned read-only files, to ${TRUSTED_COPY_DIR}/ . Compare the hashes with the reviewed commit (git hash-object is not the same; use sha256sum on a clean checkout)."
-    if [[ "${DRY_RUN}" -eq 1 ]]; then remember_dry_run "${hash}"; info "Dry run: nothing copied. Apply with: --install-root-copy --yes-diff-sha ${hash}"; return 0; fi
-    confirm_diff "${hash}"
-    install -d -m 0755 -o root -g root "${TRUSTED_COPY_DIR}" 2>/dev/null || install -d -m 0755 "${TRUSTED_COPY_DIR}"
-    for f in "${rel[@]}"; do
-        install -d -m 0755 "${TRUSTED_COPY_DIR}/$(dirname "${f}")"
-        if [[ "${f}" == *.sh ]]; then install -m 0755 -- "${APP_ROOT_DIR}/${f}" "${TRUSTED_COPY_DIR}/${f}"; else install -m 0644 -- "${APP_ROOT_DIR}/${f}" "${TRUSTED_COPY_DIR}/${f}"; fi
-        if [[ "${EUID}" -eq 0 ]]; then chown root:root "${TRUSTED_COPY_DIR}/${f}"; fi
-    done
-    if [[ "${EUID}" -eq 0 ]]; then chown root:root "${TRUSTED_COPY_DIR}" "${TRUSTED_COPY_DIR}/deploy" "${TRUSTED_COPY_DIR}/deploy/lib" "${TRUSTED_COPY_DIR}/deploy/templates" "${TRUSTED_COPY_DIR}/src" "${TRUSTED_COPY_DIR}/src/Ops"; fi
-    if why="$(rivetit_path_trusted "${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh")"; then
-        success "Installed. Run it with: sudo ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh --domain <domain> --dry-run"
-    else
-        warn "Copied, but the copy is not fully root-protected: ${why}"
-    fi
-    info "This copy is only as fresh as this install: after updating the app, re-run --install-root-copy to refresh it (an old copy keeps applying the old routes)."
-
-}
-
-# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 main() {
@@ -664,7 +646,6 @@ main() {
         if out="$(nginx_test)"; then do_reload || die "Files restored, but the nginx reload failed. Check: systemctl status nginx"; success "Rolled back and nginx reloaded."; else printf '%s\n' "${out}" >&2; die "Files restored, but nginx -t still fails; the problem is not from this script's change."; fi
         exit 0
     fi
-    if [[ "${INSTALL_COPY}" -eq 1 ]]; then install_root_copy; exit 0; fi
 
     command_exists php || die "php is required (it analyses the vhost files, as an unprivileged user)."
     command_exists python3 || die "python3 is required (it validates everything the app tree produced, before root installs it)."
