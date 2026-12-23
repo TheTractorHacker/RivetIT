@@ -45,6 +45,8 @@ table changes
 table chat_identities
 table chat_kv
 table chat_threads
+table clamav_alert_pending
+table clamav_finding_detail
 table clamav_job
 table clamav_quarantine
 table clamav_schedule
@@ -379,6 +381,7 @@ table security_config_approval
 table security_config_deployment
 table security_config_deployment_device
 table security_config_drift
+table security_config_editor
 table security_config_job
 table security_config_profile
 table security_config_revision
@@ -389,7 +392,10 @@ table security_integration
 table security_job_run
 table security_provider_health
 table security_settings
+table security_wazuh_group_map
 table security_wazuh_link
+table security_wazuh_suggestion
+table security_wazuh_sync_state
 table services
 table service_assets
 table service_catalog_approval_steps
@@ -645,3 +651,9 @@ migration 0069_config_management
 migration 0070_security_dashboard
 migration 0071_security_wiring
 migration 0072_security_config_jobs
+migration 0073_wazuh_sync_state
+migration 0074_config_editors
+migration 0075_wazuh_connection_hardening
+migration 0076_clamav_finding_detail
+migration 0077_clamav_apply_attempts
+migration 0078_clamav_apply_claims

@@ -217,17 +217,13 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     $h = $live['health'];
     $mgr = $cur === null ? '' : rmmH((string) ($cur['settings']['manager_url'] ?? ''));
     $enabled = $cur !== null && !empty($cur['enabled']);
-    $sync = $cur === null ? null : rivetSecSyncLast();
-    // matched / Wazuh agents as of the last sync; before any sync (nothing matched, nothing known) it says so instead of "0 of 0"
-    $matchedText = $sync !== null ? $sync['matched'] . ' of ' . $sync['agents'] . ' Wazuh agents <span class="text-muted small">(synced ' . rmmxWhen($sync['at']) . ')</span>'
-        : ($live['matched'] > 0 ? $live['matched'] . ' matched' : '<span class="text-muted">Not synced yet</span>');
     $state = rivetSecWazuhState($ctx['mysqli'], $h, rivetSecWazuhSynced($ctx['mysqli']));
     $statusPill = rivetRmmUiPill($state['tone'], $state['label']);
     $return = '/admin/settings_security_connections.php';
     $canWrite = $vm['super'];
 
     if ($cur !== null) {
-        $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers', 'wazuh']);
+        $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers', 'wazuh']) . rivetSecWazuhHold($ctx, $editable ? $return : '/agent/security_wazuh.php');
     }
 
     // ---- Status card: what is connected right now and the two buttons that check it.
@@ -241,7 +237,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     } else {
         $o .= '<dl class="secx-live mb-0"><div><dt>Status</dt><dd>' . $statusPill . '</dd></div><div><dt>Manager</dt><dd><code>' . $mgr . '</code></dd></div>'
             . '<div><dt>Last check</dt><dd>' . ($h !== null && !empty($h['checked_at']) ? rmmxWhen($h['checked_at']) : '<span class="text-muted">never</span>') . '</dd></div>'
-            . '<div><dt>Computers matched</dt><dd>' . $matchedText . '</dd></div>'
+            . rivetSecWazuhSyncRows($ctx)
             . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH(rivetSecWording((string) $h['message'])) . '</dd></div>' : '') . '</dl>'
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
@@ -257,7 +253,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     $settings = is_array($cur['settings'] ?? null) ? $cur['settings'] : [];
     $secretNames = is_array($cur['secret_names'] ?? null) ? $cur['secret_names'] : [];
     $help = [
-        'manager_url' => 'The Wazuh server API, for example https://wazuh.example.local:55000.',
+        'manager_url' => 'The Wazuh server API, for example https://wazuh.example.local:55000. Wazuh 5.0.0 or newer is required.',
         'api_user' => 'A Wazuh API user with read access. Rivet only reads, except for groups.',
         'api_password' => 'Stored sealed. Never shown again; leave empty to keep the stored one.',
         'indexer_url' => 'Optional. Needed for findings (vulnerabilities, configuration checks, file changes). Without it only health and agents show.',
@@ -317,6 +313,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
             . rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => 0], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents', 'btn btn-outline-primary', '', 'Match every Wazuh agent to the computer with the same host name. Nothing is created.')
             . ' <a class="btn btn-link" href="/agent/security_agents.php">View managed agents</a></div></div></div></div>';
     }
+    $o .= rivetSecWazuhDecisions($ctx, $return);
 
     return $o;
 }
@@ -345,6 +342,45 @@ function rivetSecStatusPill(string $status): string
         'ignored' => rivetRmmUiPill('off', 'Ignored'),
         default => rivetRmmUiPill('off', ucfirst($status)),
     };
+}
+
+/** Core's mark of a ClamAV detection, in words; '' for anything else. */
+function rivetSecMarkWords(string $mark): string
+{
+    return match ($mark) {
+        'confirmed' => 'Confirmed: the agent proved it with a second scan of that file.',
+        'unverified' => 'Unverified: the agent has not proven that this file holds it.',
+        'unlisted' => 'Not listed: the computer has detections the scan could not list.',
+        default => '',
+    };
+}
+
+function rivetSecMarkPill(string $mark): string
+{
+    $label = ['confirmed' => 'Confirmed', 'unverified' => 'Unverified', 'unlisted' => 'Not listed'][$mark] ?? '';
+
+    return $label === '' ? '' : ' <span title="' . rmmH(rivetSecMarkWords($mark)) . '">' . rivetRmmUiPill($mark === 'confirmed' ? 'ok' : 'warn', $label) . '</span>';
+}
+
+/**
+ * How many of the open ClamAV detections on this list are not proven, in words above it.
+ *
+ * @param list<array<string,mixed>> $rows finding rows
+ */
+function rivetSecUnprovenNote(array $rows): string
+{
+    $open = array_values(array_filter($rows, static fn (array $x): bool => ($x['provider'] ?? '') === 'clamav' && ($x['kind'] ?? '') !== RIVET_SEC_RESULT_LOST
+        && in_array((string) ($x['status'] ?? ''), ['open', 'acknowledged'], true)));
+    $unproven = 0;
+    foreach (array_slice($open, 0, 200) as $x) {
+        $unproven += rivetSecClamavFacts($x)['mark'] === 'confirmed' ? 0 : 1;
+    }
+    if ($unproven === 0) {
+        return '';
+    }
+
+    return '<div class="alert alert-warning py-2" role="status">' . (count($open) > 200 ? 'At least ' : '') . $unproven . ' of ' . count($open) . ' open ClamAV detection' . (count($open) === 1 ? '' : 's')
+        . ($unproven === 1 ? ' is' : ' are') . ' not confirmed. A scan by an up-to-date agent confirms what is really there.</div>';
 }
 
 /**
@@ -504,7 +540,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     }
     $providers = rivetSecOneRowPerConnection($providers, $global, $own);
     $ps = ['ok' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'ok')), 'down' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'down')), 'degraded' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'degraded'))];
-    $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers']);
+    $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers']) . rivetSecWazuhHold($ctx, $page);
     if ($providers === [] && (int) ($cov['devices_covered'] ?? 0) === 0 && (int) ($fin['open_total'] ?? 0) === 0) {
         $wz = rivetSecWazuhState($ctx['mysqli'], null, rivetSecWazuhSynced($ctx['mysqli']));
         return $o . rivetSecEmpty('shield-alt', $wz['key'] === 'none' ? 'Nothing connected yet' : 'No results yet',
@@ -527,7 +563,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     if (is_array($cov['by_provider'] ?? null) && isset($cov['by_provider']['clamav'])) {
         $cov['by_provider']['clamav'] = $clam['installed'];   // installed, not merely answered
     }
-    $o .= rivetSecClamavLine($clam, !empty($GLOBALS['session_is_admin']));
+    $o .= rivetSecClamavLine($clam, !empty($GLOBALS['session_is_admin'])) . rivetSecWazuhCoverage($cov);
     $o .= rivetSecOverviewCharts($sev, is_array($fin['by_provider'] ?? null) ? $fin['by_provider'] : [], is_array($cov['by_provider'] ?? null) ? $cov['by_provider'] : [], (int) ($fin['open_total'] ?? 0), $q);
     $ids = [];
     foreach (['top_devices', 'recent_threats'] as $k) {
@@ -813,5 +849,6 @@ function rivetSecCfgStatusPill(string $status): string
 
 require_once __DIR__ . '/security_pages.php';
 require_once __DIR__ . '/security_sync.php';
+require_once __DIR__ . '/security_wazuh.php';
 require_once __DIR__ . '/security_guards.php';
 require_once __DIR__ . '/security_status.php';

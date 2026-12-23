@@ -100,6 +100,8 @@ function rivetRmmModule($mysqli = null): RmmModule
         $options['security_envelope'] = new \ITFlow\Core\Adapter\Security\SecurityEnvelope();
     }
     $options['security_roles'] = new \ITFlow\Core\Adapter\Security\SecurityRoles($db);
+    // One company, one Wazuh: an agent is linked to the computer with the same host name.
+    $options['wazuh_auto_match_by_name'] = true;
     $metrics = new EndpointMetricSink($mysqli);
     $sink = $metrics;
     $ext = rivetRmmExternalStoreConfig($mysqli);

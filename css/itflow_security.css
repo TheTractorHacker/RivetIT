@@ -183,3 +183,6 @@ main .card .table.secx-list > tbody > tr > td.secx-wrap.font-monospace, main .ca
 
 /* Phones: each filter has the full width, so no label is cut. */
 @media (max-width: 767.98px) { .secx-filterbar .secx-filter { flex: 1 1 100%; } .secx-filterbar .secx-filter select { width: 100%; } }
+
+/* Hidden and waiting Wazuh links: the state badge next to the current agent may wrap in a narrow card. */
+.secx-nowagent .badge { white-space: normal !important; text-align: left; max-width: 100%; }
