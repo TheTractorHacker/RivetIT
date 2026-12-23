@@ -11,6 +11,9 @@ final class OffsiteStatus
     /** A successful off-site copy counts for this long (long enough for a weekly schedule with some slack). */
     public const RECENT_DAYS = 35;
 
+    /** The reason shown when the newest off-site copy was made of a backup that has no uploads/. */
+    public const NO_UPLOADS_REASON = 'the off-site copy does not hold the files in uploads/';
+
     /** The administrator says this install is backed up by something outside the application. */
     public static function externalDeclared(\mysqli $db): bool
     {
@@ -70,6 +73,9 @@ final class OffsiteStatus
     public static function storedReason(string $result): string
     {
         $text = trim((string) preg_replace('/^failed:?/', '', $result));
+        if (str_starts_with($text, 'uploads/ is not in this backup')) {
+            return self::NO_UPLOADS_REASON;
+        }
         if (preg_match('/^(AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|Forbidden):/', $text)) {
             return 'the storage service rejected the credentials or permissions';
         }

@@ -104,6 +104,21 @@ $ok(count($GLOBALS['notes']) === 1 && $clean() && OffsiteStatus::localOnly($mysq
 $reset(); $ext('ok: rclone backup.enc + checksum');
 $ok(count($GLOBALS['notes']) === 1 && str_contains($GLOBALS['notes'][0], 'working again') && !OffsiteStatus::localOnly($mysqli), 'it recovers and counts as off-site');
 
+echo "-- a copy of a backup without uploads/\n";
+$line = static function () use ($mysqli): array {
+    require_once dirname(__DIR__) . '/src/Ops/ServerStatus.php';
+    $m = new ReflectionMethod(\ITFlow\Ops\ServerStatus::class, 'offsiteCheck');
+
+    return $m->invoke(new \ITFlow\Ops\ServerStatus($mysqli, sys_get_temp_dir()));
+};
+$mysqli->query('DELETE FROM recovery_alerts'); $reset();
+$ext('failed: uploads/ is not in this backup; only the database was copied off-site');
+$ok(count($GLOBALS['notes']) === 1 && str_contains($GLOBALS['notes'][0], OffsiteStatus::NO_UPLOADS_REASON), 'the notification says the files are not in the copy');
+$ok((OffsiteStatus::lastFailure($mysqli)['reason'] ?? '') === OffsiteStatus::NO_UPLOADS_REASON, 'it is the newest off-site failure');
+$ok($line()['status'] === 'warn' && str_contains(json_encode($line()), 'uploads'), 'server status warns although an older complete copy is recent');
+$reset(); $ext('ok: rclone backup.enc + checksum');
+$ok($line()['status'] === 'ok' && OffsiteStatus::lastFailure($mysqli) === null, 'a complete copy clears it');
+
 echo "-- no successful backup ever\n";
 $dir = sys_get_temp_dir() . '/offsite-status-' . bin2hex(random_bytes(4)); mkdir($dir, 0700);
 $mysqli->query('DELETE FROM backup_runs'); $mysqli->query('DELETE FROM recovery_alerts'); $reset();
