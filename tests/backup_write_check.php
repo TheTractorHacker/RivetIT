@@ -36,6 +36,17 @@ $ok(str_contains(backup_zip_problem("$tmp/a.zip", ['db.sql', 'uploads.zip']), 'l
 $cut = $mk('c.zip', $whole); file_put_contents($cut, substr((string) file_get_contents($cut), 0, (int) (filesize($cut) / 2)));
 $ok(backup_zip_problem($cut) !== '', 'nor a cut zip');
 
+// the estimate leaves out the tables whose rows are not dumped
+$size = fn (string $where) => (int) $mysqli->query("SELECT COALESCE(SUM(data_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE() $where")->fetch_row()[0];
+[$dbBytes] = backup_source_bytes($mysqli, "$tmp/out");
+$ok($dbBytes === $size("AND table_name <> 'device_metric_samples'") && $size("AND table_name = 'device_metric_samples'") > 0 && $dbBytes < $size(''), 'raw telemetry is not counted');
+
+$old = "$tmp/out/.itflow_20200102030405_auto.partial"; $fresh = "$tmp/out/.itflow_20200102030406_manual.partial"; $other = "$tmp/out/.other.partial";
+foreach ([$old, $fresh, $other] as $f) { file_put_contents($f, 'x'); } touch($old, time() - 2 * 86400); touch($other, time() - 2 * 86400);
+backup_remove_stale_partials("$tmp/out");
+$ok(!file_exists($old) && file_exists($fresh) && file_exists($other), 'a partial file a killed run left is removed; a running one and other files are not');
+unlink($fresh); unlink($other);
+
 $GLOBALS['config_backup_passphrase'] = 'pass-for-the-test-1234';
 if (empty($GLOBALS['config_settings_enc_key'])) { $GLOBALS['config_settings_enc_key'] = bin2hex(random_bytes(16)); }
 file_put_contents("$tmp/out/itflow_20200101000000_auto.zip", 'an older good backup');

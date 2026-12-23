@@ -690,9 +690,24 @@ function backup_space_problem(int $dbBytes, int $uploadBytes, string $tmpDir, st
     return '';
 }
 
-/** Database and uploaded files, in bytes, as the space check counts them. @return array{0:int,1:int} */
+/**
+ * Removes what a killed or timed-out backup run left in the backups folder: its hidden partial zip (and ZipArchive's working copy of it). Only
+ * files older than a day, so a run that is going on is never touched.
+ */
+function backup_remove_stale_partials(string $backupDir): void {
+    foreach (@scandir($backupDir) ?: [] as $name) {
+        $path = "$backupDir/$name";
+        if (preg_match('/^\.itflow_\d{14}_(manual|auto)\.partial(\.[A-Za-z0-9]{6})?$/D', $name) && is_file($path) && !is_link($path)
+            && (int) @filemtime($path) < time() - 86400) {
+            @unlink($path);
+        }
+    }
+}
+
+/** Database (without the tables whose rows the dump leaves out) and uploaded files, in bytes, as the space check counts them. @return array{0:int,1:int} */
 function backup_source_bytes(mysqli $mysqli, string $uploadsPath): array {
-    $r = $mysqli->query('SELECT COALESCE(SUM(data_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE()');
+    $skip = implode(',', array_map(static fn (string $t): string => "'" . $mysqli->real_escape_string($t) . "'", BACKUP_SKIP_DATA_TABLES));
+    $r = $mysqli->query("SELECT COALESCE(SUM(data_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name NOT IN ($skip)");
     $db = $r ? (int) ($r->fetch_row()[0] ?? 0) : 0;
     $files = 0;
     $real = realpath($uploadsPath);
@@ -755,6 +770,7 @@ function backup_zip_problem(string $path, array $expected = ['db.sql']): string 
 function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     // Refuse before any temp file or dump is created. Throws BackupPassphraseRequired.
     $passphrase   = backup_require_passphrase();
+    backup_remove_stale_partials($backupDir);   // first: the room they take is room this run may need
     // Status record (Recovery): a failed or interrupted run is alerted, see src/Recovery/BackupStatus.php.
     $statusId     = \ITFlow\Recovery\BackupStatus::begin($mysqli, $type === 'auto' ? 'app_auto' : 'app_manual');
     $tmp = [];   // every temporary file of this run, the unfinished zip included
@@ -973,10 +989,6 @@ function prune_backups(string $backupDir, int $retainCount): void {
         }
         @unlink($f);
         @unlink($f . '.unrestorable');
-    }
-    // left behind by a run that was killed (a running one is younger than this)
-    foreach (glob($backupDir . '/.itflow_*.partial*') ?: [] as $part) {
-        if (filemtime($part) < time() - 86400) { @unlink($part); }
     }
     foreach (glob($backupDir . '/itflow_*.zip.unrestorable') ?: [] as $m) {
         if (!is_file(substr($m, 0, -strlen('.unrestorable')))) {
