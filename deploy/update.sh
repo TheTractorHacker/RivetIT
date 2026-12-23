@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT — safe update wrapper around scripts/update_cli.php.
 #
@@ -333,7 +352,7 @@ require_owner_code_protected() {
     hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
     [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
     local -a dirs=()
-    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD .git/hooks .git/info; do
+    for d in includes src scripts admin agent custom vendor plugins deploy "${RIVETIT_GIT_CODE_PARTS[@]}"; do
         [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
     done
     local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
@@ -554,7 +573,7 @@ apply_web_routes() {
         return 0
     fi
     announce "Checking the web server routes with the root-owned tool (dry run, nothing is changed)."
-    out="$("${script}" --domain "${domain}" --dry-run 2>&1)" || rc=$?
+    out="$(rivetit_unlocked "${script}" --domain "${domain}" --dry-run 2>&1)" || rc=$?
     printf '%s\n' "${out}"
     if [[ "${rc}" -ne 0 ]]; then
         warn "Web server routes could not be checked (exit ${rc}). The update itself is complete. Look at the message above, then run: ${cmd}"

@@ -9,6 +9,25 @@
 #   sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=DIR --channel=production|beta    (once per server)
 #   ... --status | --disable            (no arguments: one refresh, what the timer does)
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 umask 022
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
@@ -62,9 +81,9 @@ web_run() {
     local out="$1" owner; shift
     if _rivetit_is_root; then
         owner="$(rivetit_web_user "${APP}")" || return 1
-        ( exec {OWN}<&-; exec timeout -k 5 30 runuser -u "${owner}" -- "${RIVETIT_UMASK[@]}" "$@" ) >"${out}" 2>/dev/null </dev/null
+        rivetit_unlocked timeout -k 5 30 runuser -u "${owner}" -- "${RIVETIT_UMASK[@]}" "$@" >"${out}" 2>/dev/null </dev/null
     else
-        ( exec {OWN}<&-; exec timeout -k 5 30 "$@" ) >"${out}" 2>/dev/null </dev/null
+        rivetit_unlocked timeout -k 5 30 "$@" >"${out}" 2>/dev/null </dev/null
     fi
 }
 # A failed --enable leaves whatever was working before exactly as it was, status included.
@@ -113,14 +132,23 @@ else
 fi
 
 WORK="$(mktemp -d "${DEST}/refresh.XXXXXX")"; chmod 700 "${WORK}"
-DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0
+DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0; HELD=0
 # A failed --enable leaves tools, records, settings and units exactly as they were.
 saved=("${STATE}" "${CORE}" "${DONE}" "${CONF}" "${STATUS}" "${OFF}" "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer")
 rollback() {
-    local i f
+    local i f r
+    # Never replace deploy/ while a backup or restore may be running it.
+    if [[ "${HELD}" -eq 0 ]]; then
+        exec {r}<"${DEST}/tools.lock"
+        if ! flock -x -w "${SWAP_WAIT}" "${r}"; then
+            echo "A backup or restore is running, so the newly installed tools stay. Run --enable again when it has finished." >&2
+            return 0
+        fi
+    fi
     if [[ "${had_copy}" -eq 1 ]]; then rm -rf "${DEST:?}/deploy"; cp -a "${DEST}/deploy.previous" "${DEST}/deploy"; else rm -rf "${DEST:?}/deploy"; fi
-    rm -rf "${DEST:?}/rmm"
+    rm -rf "${DEST:?}/rmm" "${DEST:?}/src"
     [[ ! -d "${WORK}/before/rmm" ]] || cp -a "${WORK}/before/rmm" "${DEST}/rmm"
+    [[ ! -d "${WORK}/before/src" ]] || cp -a "${WORK}/before/src" "${DEST}/src"
     for i in "${!saved[@]}"; do
         f="${saved[$i]}"
         if [[ -f "${WORK}/before/${i}" ]]; then cp -a "${WORK}/before/${i}" "${f}"; else rm -f -- "${f:?}"; fi
@@ -152,7 +180,8 @@ if [[ "${TEST}" -eq 1 && -n "${RIVETIT_REFRESH_TEST_REPO:-}" ]]; then
     G+=(-c protocol.file.allow=always -c "url.${RIVETIT_REFRESH_TEST_REPO}.insteadOf=${UPSTREAM}")
 fi
 
-if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
+# (a copy installed by an older refresher has no src/Ops yet: fetch once more)
+if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" || ! -d "${DEST}/src/Ops" ]]; then
     [[ -d "${MIRROR}" ]] || "${G[@]}" init -q --bare --template= "${MIRROR}" >/dev/null 2>&1 || refuse "could not create ${MIRROR}"
     timeout 900 "${G[@]}" --git-dir="${MIRROR}" fetch -q --no-tags --no-recurse-submodules --force "${UPSTREAM}" "refs/heads/${CHANNEL}:refs/heads/${CHANNEL}" >"${WORK}/fetch.log" 2>&1 \
         || refuse "GitHub could not be reached: $(tail -n 1 "${WORK}/fetch.log" | cut -c1-200)"
@@ -171,7 +200,8 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
         fi
     fi
 
-    "${G[@]}" --git-dir="${MIRROR}" archive --format=tar -o "${WORK}/tree.tar" "${HINT}" deploy 2>/dev/null || refuse "that version has no deploy/ folder"
+    extra=(); for x in "${RIVETIT_TOOL_SOURCES[@]}"; do ! "${G[@]}" --git-dir="${MIRROR}" cat-file -e "${HINT}:${x}" 2>/dev/null || extra+=("${x}"); done
+    "${G[@]}" --git-dir="${MIRROR}" archive --format=tar -o "${WORK}/tree.tar" "${HINT}" deploy ${extra[@]+"${extra[@]}"} 2>/dev/null || refuse "that version has no deploy/ folder"
     tar -tvf "${WORK}/tree.tar" > "${WORK}/listing"; tar -tf "${WORK}/tree.tar" > "${WORK}/names"
     if grep -Eq '(^/|(^|/)\.\.(/|$))' "${WORK}/names" || grep -Eq '^[lhcbps]' "${WORK}/listing"; then refuse "that version's deploy/ holds a link or an unsafe path"; fi
     mkdir "${WORK}/x" && tar -xf "${WORK}/tree.tar" --no-same-owner --no-same-permissions -C "${WORK}/x"
@@ -204,9 +234,11 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     else
         flock -x -w "${ENABLE_WAIT}" "${TOOLS}" || refuse "a backup or restore kept running; try again later"
     fi
+    HELD=1
     mkdir "${WORK}/before"
     for i in "${!saved[@]}"; do [[ ! -f "${saved[$i]}" ]] || cp -a "${saved[$i]}" "${WORK}/before/${i}"; done
     [[ ! -d "${DEST}/rmm" ]] || cp -a "${DEST}/rmm" "${WORK}/before/rmm"
+    [[ ! -d "${DEST}/src" ]] || cp -a "${DEST}/src" "${WORK}/before/src"
     [[ "${TEST}" -eq 1 ]] || ! systemctl is-enabled "${UNIT}.timer" >/dev/null 2>&1 || had_timer=1
     # Keep the copy being replaced, then install with the new version's own installer (it swaps deploy/ with a rename).
     if [[ -d "${DEST}/deploy" ]]; then
@@ -231,7 +263,7 @@ for p in json.load(sys.stdin)["packages"]:
     record "${STATE}" "${HINT}"
     record "${DONE}" ""
     INSTALLED="${HINT}"
-    flock -u "${TOOLS}"
+    flock -u "${TOOLS}"; HELD=0
 
     if [[ "${MODE}" == "enable" ]]; then
         printf 'app_dir=%s\nchannel=%s\nupstream=%s\n' "${APP}" "${CHANNEL}" "${UPSTREAM}" > "${CONF}"
@@ -256,6 +288,7 @@ if [[ "${MODE}" == "enable" ]]; then
 else
     flock -x -w "${SWAP_WAIT}" "${TOOLS2}" || { echo "A backup, restore or update is running; the remaining steps come next time."; exit 0; }
 fi
+HELD=1
 problem=""
 core_ref="$(cat "${CORE}" 2>/dev/null || true)"
 if [[ "${TEST}" -eq 1 ]]; then

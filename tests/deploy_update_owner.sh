@@ -15,6 +15,7 @@ rivetit_user_sudo_capable() { [[ $privileged -eq 1 ]] && echo "sudo group"; }
 # whether this machine's group is private must not decide the cases: a stand-in says (the real one is tested in deploy_group_write.sh)
 shared=1
 rivetit_group_write_shared() { local p; [[ $shared -eq 1 ]] && IFS= read -r -d '' p && printf '%s' "$p"; cat >/dev/null; return 0; }
+eval "$(sed -n '/^RIVETIT_GIT_CODE_PARTS=/p' "$ROOT/deploy/lib/common.sh")"
 eval "$(sed -n '/^require_owner_code_protected() {/,/^}/p' "$ROOT/deploy/update.sh")"
 check() { out="$( (require_owner_code_protected "$app" "$me") 2>&1 )"; rc=$?; }
 check; [[ $rc -eq 0 ]] && ok "an ordinary owner is not affected" || bad "$out"

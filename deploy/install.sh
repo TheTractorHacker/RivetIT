@@ -13,6 +13,25 @@
 #
 # See print_help() below for the full flag reference.
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
@@ -210,7 +229,7 @@ Deployment options:
                             Docker and gives ONE account (rivetit-build) docker group
                             membership, which is root-equivalent for that account.
                             Needs a working https site (not --skip-tls). Can be added
-                            later: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh
+                            later: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=<app>
   --no-build-host            Do not install it and do not ask. Without either flag an
                             interactive run asks [y/N]; an unattended run defaults to
                             no. Environment: RIVETIT_WITH_BUILD_HOST=1 or 0.
@@ -701,7 +720,7 @@ install_fix_config_perms() {
     local c="${APP_DIR}/config.php"
     [[ -f "${c}" && ! -L "${c}" ]] || return 0
     command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
-    ( cd / && runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
+    ( cd / && rivetit_unlocked runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
 }
 
 set_file_permissions() {
@@ -712,12 +731,12 @@ set_file_permissions() {
     local _pd
     for _pd in "${UPLOAD_SUBDIRS[@]}"; do
         if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
-            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
+            ( cd / && rivetit_unlocked runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
         fi
     done
     # IT-RT20: as the web user from /: it owns the tree after the chown, so a link it plants is never followed by root.
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
 
     # Re-widen exactly what the app needs to write to or execute directly.
     # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
@@ -725,7 +744,7 @@ set_file_permissions() {
     for _d in uploads backups; do
         if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
-        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
+        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
     # Where a restore from the setup wizard (the web user) puts files that do not belong in uploads/: outside the web root, private to it.
     [[ -d /var/lib/rivetit ]] || install -d -m 0755 /var/lib/rivetit
@@ -737,19 +756,19 @@ set_file_permissions() {
     # practice here since "other" still can't read it to run it, but it's
     # unintended and easy to avoid).
     if [[ -f "${APP_DIR}/scripts/setup_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
     fi
     if [[ -f "${APP_DIR}/scripts/update_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
     fi
     if [[ -d "${APP_DIR}/deploy" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/vendor/rivet/rivet-core/scripts" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/cron" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi
     success "Ownership and permissions set."
 }
@@ -1572,16 +1591,16 @@ maybe_install_build_host() {
         *) warn "RIVETIT_WITH_BUILD_HOST has the value '${WITH_BUILD_HOST}'; expected 1 or 0. Skipping the RMM Agent Builder."; WITH_BUILD_HOST=0 ;;
     esac
     if [[ "${WITH_BUILD_HOST}" -ne 1 ]]; then
-        info "Skipping the RMM Agent Builder (install it later with: sudo ${SCRIPT_DIR}/setup-build-host.sh)."
+        info "Skipping the RMM Agent Builder (install it later with: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR})."
         return 0
     fi
     if [[ "${SKIP_TLS}" -eq 1 ]]; then
-        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo ${SCRIPT_DIR}/setup-build-host.sh' once TLS works."
+        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR}' once TLS works."
         return 0
     fi
     info "Installing the RMM Agent Builder (deploy/setup-build-host.sh)..."
     if ! "${SCRIPT_DIR}/setup-build-host.sh" --yes "--app-dir=${APP_DIR}" "--site-url=https://${DOMAIN}"; then
-        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo ${SCRIPT_DIR}/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
+        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
     fi
 }
 
