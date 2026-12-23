@@ -52,6 +52,24 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
     return null;
 }
 
+// The empty lock file a stopped git left behind: removed only after releaseIndexLock() has checked it again.
+if (isset($_GET['remove_git_lock'])) {
+
+    validateCSRFToken($_GET['csrf_token'] ?? '');
+
+    validateAdminRole(); // Old function
+
+    require_once __DIR__ . '/../../includes/release_channel.php';
+    if (releaseRemoveIndexLock(dirname(__DIR__, 2))) {
+        logAction('App', 'Update', "$session_name removed a leftover git lock file");
+        flash_alert('The leftover lock file was removed. Run the update again.');
+    } else {
+        flash_alert('Nothing was removed: there is no leftover lock file, or something may still be using it.', 'warning');
+    }
+    redirect();
+
+}
+
 // Choose the release channel (Production or Beta). Refuses a channel this server cannot move to without going backwards.
 if (isset($_POST['save_release_channel'])) {
 
@@ -138,6 +156,9 @@ if (isset($_GET['update'])) {
     require_once __DIR__ . '/../../includes/release_channel.php';
     require_once __DIR__ . '/../../includes/composer_install.php';
     $release_channel = releaseChannelConfigured($mysqli, dirname(__DIR__, 2));
+    // A closed tab or a proxy that stops waiting must not end the request in the middle of the pull.
+    ignore_user_abort(true);
+    @set_time_limit(0);
     $update = releaseApplyUpdate(dirname(__DIR__, 2), $release_channel, isset($_GET['force_update']),
         function () { return rivetit_composer_install(dirname(__DIR__, 2)); });
     $composer_result = $update['post'];
@@ -146,9 +167,17 @@ if (isset($_GET['update'])) {
     }
 
     if (!$update['ok']) {
-        logApp('Update', 'error', 'Update failed: ' . substr($update['message'], 0, 500));
-        flash_alert('The update did not run: ' . htmlspecialchars(substr($update['message'], 0, 400), ENT_QUOTES)
-            . ' If local files were changed by hand, use Advanced: force update. If it says permission denied, the web server user cannot write to the install folder.', 'error');
+        logApp('Update', 'error', 'Update failed: ' . substr($update['message'] . ($update['git_message'] !== '' ? "\n" . $update['git_message'] : ''), 0, 2000));
+        if (str_contains($update['message'], 'index.lock')) {
+            $advice = ' Git was stopped earlier, or is still working, and its lock file is in the way. Nothing was updated. Look at this page again in a few minutes: it then offers to remove the leftover file.';
+        } elseif (stripos($update['message'], 'local changes') !== false || stripos($update['message'], 'would be overwritten') !== false) {
+            $advice = ' Files were changed on this server by hand. Advanced: force update replaces them with the released ones.';
+        } elseif (stripos($update['message'], 'permission denied') !== false) {
+            $advice = ' The web server user cannot write to the install folder.';
+        } else {
+            $advice = '';
+        }
+        flash_alert('The update did not run: ' . htmlspecialchars(substr($update['message'], 0, 400), ENT_QUOTES) . $advice, 'error');
         redirect();
     }
 
