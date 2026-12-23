@@ -49,6 +49,7 @@ tests/deploy_git_perms.sh
 tests/deploy_auto_refresh.sh
 tests/deploy_group_write.sh
 tests/deploy_update_owner.sh
+tests/deploy_uploads_swap.sh
 tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh

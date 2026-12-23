@@ -131,10 +131,8 @@ $ok('refused: a link the web server account made', $me === 0 || $refused("$tmp/l
 $ok('refused: a folder of another account', $me === 0 || $refused('/usr/share', $me));
 $ok('refused: a folder that holds the app', $refused("$tmp/ln", $me));
 $ok('refused: a link that leads nowhere', $refused("$tmp/ln/gone", $me));
-$words = 'uploads is a link that cannot be used: the link must belong to root and lead to a folder of the web server account that does not hold the app. Look where it points first (readlink -f on the link); only if that is the folder you meant, run chown -h root:root on the link';
-$ok('the message says to look where the link points before changing it', str_contains($words, 'Look where it points first') && strpos($words, 'readlink -f') < strpos($words, 'chown -h'));
+$ok('the command-line restores point to a bind mount and the docs hold the example', str_contains((string) file_get_contents("$root/deploy/lib/common.sh"), 'bind mount') && str_contains((string) file_get_contents("$root/deploy/README.md"), '## Uploads on another disk'));
 $ok('both command-line restores name a replaced uploads/.htaccess at the end', array_filter(['restore.sh', 'restore_admin_zip.sh'], static fn (string $f): bool => !str_contains((string) file_get_contents("$root/deploy/$f"), 'rivetit_report_kept_htaccess')) === []);
-$ok('the command-line restore says the same', str_contains((string) file_get_contents("$root/deploy/lib/common.sh"), $words) && str_contains((string) file_get_contents("$root/setup/setup_functions.php"), $words));
 deleteDir($tmp);
 $ok('the wizard applies the settings key before the uploads', strpos($index, '$manifestResult = applyManifestSettingsEncKey(') < strpos($index, '$notRestored = setupPublishUploads('));
 

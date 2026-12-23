@@ -119,6 +119,7 @@ backup_report_status() {
     local withfile=0
     [[ "${ok}" == "1" ]] && withfile=1
     if [[ "${ok}" == "1" && -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then ok=0; err="${BACKUP_DUMP_CHECK_ERROR}"; fi
+    if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then ok=0; err="${err:+${err} }${BACKUP_UPLOADS_ERROR}"; fi
     local -a args=(--app-dir="${APP_DIR}" --ok="${ok}" --started="${BACKUP_STARTED_TS}")
     if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
         size="$(stat -c '%s' "${BACKUP_RESULT_FILE}")"
@@ -203,4 +204,30 @@ backup_post_steps() {
     fi
     backup_report_status 1
     return "${rc}"
+}
+
+# backup_bundle ARCHIVE APP_DIR TAR_ARGS...: the archive of TAR_ARGS plus APP_DIR/uploads. A linked uploads/ is never followed and the link
+# itself is left out (a restore refuses an archive that holds one), so the database stays restorable; BACKUP_UPLOADS_ERROR then says why the
+# run is reported as failed.
+BACKUP_UPLOADS_ERROR=""
+backup_bundle() {
+    local archive="$1" app="$2" why=""; shift 2
+    local -a uploads=()
+    if [[ -L "${app}/uploads" ]]; then
+        why="it is a link"
+    elif [[ -d "${app}/uploads" ]]; then
+        uploads=(-C "${app}" uploads)
+    else
+        warn "${app}/uploads does not exist; backing up the database only. (Every RivetIT install creates this directory — check --app-dir is correct.)"
+    fi
+    tar -czf "${archive}" "$@" "${uploads[@]}" || die "tar failed while bundling the backup archive. No encrypted backup was produced this run."
+    # the folder can be replaced by a link between the look and tar (which stores, and never follows, a link): make the archive again without it
+    if [[ ${#uploads[@]} -gt 0 ]] && tar -tvzf "${archive}" | grep -E '^l.* uploads -> ' >/dev/null; then
+        why="it was replaced by a link while the backup ran"
+        tar -czf "${archive}" "$@" || die "tar failed while bundling the backup archive. No encrypted backup was produced this run."
+    fi
+    if [[ -n "${why}" ]]; then
+        BACKUP_UPLOADS_ERROR="The files in uploads/ are NOT in this backup (${why}); the database is. To keep uploads on another disk, use a bind mount instead of a link (deploy/README.md, \"Uploads on another disk\")."
+        error "${BACKUP_UPLOADS_ERROR}"
+    fi
 }
