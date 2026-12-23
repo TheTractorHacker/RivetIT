@@ -103,8 +103,45 @@ function releaseGitRepairHint(string $dir): string
 }
 
 /**
+ * Whether the group write bit on $path lets someone other than its owner (or root) write: the group has another member (listed, or
+ * through their primary group), the entry carries a POSIX ACL (the group bits then show only the mask), or any of that can't be
+ * checked. The same rule as rivetit_group_write_shared() in deploy/lib/common.sh.
+ */
+function releaseGroupWriteShared(string $path, int $gid, int $uid): bool
+{
+    $group = function_exists('posix_getgrgid') ? posix_getgrgid($gid) : false;
+    $owner = function_exists('posix_getpwuid') ? posix_getpwuid($uid) : false;
+    if ($group === false || $owner === false) {
+        return true;
+    }
+    $allowed = [$owner['name'], 'root'];
+    if (array_diff($group['members'], $allowed) !== []) {
+        return true;
+    }
+    $users = [];
+    $code = 1;
+    exec('getent passwd 2>/dev/null', $users, $code);
+    if ($code !== 0) {
+        return true;
+    }
+    foreach ($users as $line) {
+        $f = explode(':', $line);
+        if (isset($f[3]) && (int) $f[3] === $gid && !in_array($f[0], $allowed, true)) {
+            return true;
+        }
+    }
+    // PHP cannot read extended attributes; exit 0 only when there is certainly no ACL.
+    $out = [];
+    $code = 1;
+    exec('python3 -I -c ' . escapeshellarg('import os,sys; sys.exit(any(n.startswith("system.posix_acl_") for n in os.listxattr(sys.argv[1], follow_symlinks=False)))')
+        . ' ' . escapeshellarg($path) . ' 2>/dev/null', $out, $code);
+
+    return $code !== 0;
+}
+
+/**
  * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
- * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
+ * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by another account (a shared
  * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
  * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: what to do with a refused repository is in docs/DEPLOYMENT.md.
  */
@@ -123,7 +160,7 @@ function releaseGitRepoGuard(string $dir): ?string
         if ($uid !== null && $st['uid'] !== $uid) {
             return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). " . releaseGitRepairHint($dir);
         }
-        if (($st['mode'] & 0022) !== 0) {
+        if (($st['mode'] & 0002) !== 0 || (($st['mode'] & 0020) !== 0 && releaseGroupWriteShared($path, $st['gid'], $st['uid']))) {
             return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. ', $path, $st['mode'] & 07777) . releaseGitRepairHint($dir);
         }
     }
