@@ -61,7 +61,7 @@ final class RewrapService
             throw new \RuntimeException($state->error);
         }
         if (!$state->ring->hasActive()) {
-            throw new \RuntimeException('There is no encryption key: create the key file first (php scripts/keys_cli.php generate).');
+            throw new \RuntimeException('There is no encryption key: create the key file first (deploy/keys.sh generate, docs/KEY_MANAGEMENT.md).');
         }
         if (!SettingsCrypto::v3Enabled()) {
             throw new \RuntimeException('The v3 settings stage is off ($config_crypto_v3_settings is false and there is no key file); a rewrap would write values that this configuration does not write. Create the key file or switch the stage on first.');

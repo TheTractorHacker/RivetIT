@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 fail=0
 # sudo [env] [bash|php] <a path into deploy/ or scripts/ that is relative, the app folder, or a variable or placeholder for it>
 bad='sudo[[:space:]]+(-[A-Za-z]+[[:space:]]+)*((bash|sh|php[0-9.]*)[[:space:]]+)?(\./)?((deploy|scripts)/|/var/www/[^[:space:]]*/(deploy|scripts)/|/path/to/[^[:space:]]*/(deploy|scripts)/|<[^>]*>/(deploy|scripts)/|\$?\{?(APP|APP_DIR|app|appRoot)\}?/(deploy|scripts)/|<\?(php|=)[^>]*>/(deploy|scripts)/|'"'"' *\.[^/]*/(deploy|scripts)/)'
-hits="$(git grep -nE "${bad}" -- admin agent includes src deploy docs README.md ':!docs/superpowers' ':!vendor' | grep -vE 'sudo (bash )?(\./)?deploy/(install|full-restore-deploy)\.sh' | grep -vE 'sudo[[:space:]]+-u' | grep -v 'scripts/keys_cli\.php')"   # keys_cli: replaced by its own tool in a later change
+hits="$(git grep -nE "${bad}" -- admin agent includes src deploy docs README.md ':!docs/superpowers' ':!vendor' | grep -vE 'sudo (bash )?(\./)?deploy/(install|full-restore-deploy)\.sh' | grep -vE 'sudo[[:space:]]+-u')"
 if [[ -z "${hits}" ]]; then echo "PASS  nothing tells anyone to run the app folder's files as root"; else echo "FAIL  run as root from the app folder:"; echo "${hits}"; fail=1; fi
 # every script checks where it runs from, with the same text, before it sources anything
 ref="$(sed -n '/^# root-location-check/,/^fi$/p' deploy/backup.sh)"
