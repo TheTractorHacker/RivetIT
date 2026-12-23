@@ -5,15 +5,25 @@ declare(strict_types=1);
 namespace ITFlow\Core\Adapter\Endpoint;
 
 use RivetCore\Database\DatabaseInterface;
-use RivetCore\Rmm\Contracts\RmmArchivedClientsInterface;
 use RivetCore\Rmm\Contracts\RmmTenancyInterface;
+
+// As in MysqliDatabaseAdapter: between an update's new code and its new packages an older RivetCore has no such interface.
+if (interface_exists(\RivetCore\Rmm\Contracts\RmmArchivedClientsInterface::class)) {
+    interface CoreArchivedClients extends \RivetCore\Rmm\Contracts\RmmArchivedClientsInterface
+    {
+    }
+} else {
+    interface CoreArchivedClients
+    {
+    }
+}
 
 /**
  * RivetIT's clients ("departments"), locations and per-user client scope for the RMM module. The scope rule is the one of the old
  * ITFlow\EndpointAgent\Authz::clientScopeSql(): administrators and users without any user_client_permissions row see every client;
  * anyone else sees the clients listed for them.
  */
-final class EndpointTenancy implements RmmTenancyInterface, RmmArchivedClientsInterface
+final class EndpointTenancy implements RmmTenancyInterface, CoreArchivedClients
 {
     public function __construct(private DatabaseInterface $database)
     {

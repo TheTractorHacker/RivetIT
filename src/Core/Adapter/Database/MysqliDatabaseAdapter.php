@@ -7,7 +7,18 @@ namespace ITFlow\Core\Adapter\Database;
 use RivetCore\Database\DatabaseException;
 use RivetCore\Database\DatabaseInterface;
 use RivetCore\Database\ExecutionResult;
-use RivetCore\Database\TransactionAwareInterface;
+
+// This adapter loads on every page, also between an update's new code and its new packages: an older RivetCore has no such interface, and
+// naming it directly would be a fatal error there (the page that finishes the update could not open).
+if (interface_exists(\RivetCore\Database\TransactionAwareInterface::class)) {
+    interface CoreTransactionAware extends \RivetCore\Database\TransactionAwareInterface
+    {
+    }
+} else {
+    interface CoreTransactionAware
+    {
+    }
+}
 
 /**
  * RivetIT's DatabaseInterface implementation over the application's existing mysqli connection.
@@ -17,7 +28,7 @@ use RivetCore\Database\TransactionAwareInterface;
  * transactions directly on mysqli. Without the true answer Core cannot tell that the database ended a transaction, and its own probe
  * (a nested transaction()) would commit the caller's work.
  */
-final class MysqliDatabaseAdapter implements DatabaseInterface, TransactionAwareInterface
+final class MysqliDatabaseAdapter implements DatabaseInterface, CoreTransactionAware
 {
     /** @var \WeakMap<\mysqli,true>|null connections with a transaction opened by transaction(), shared by every adapter */
     private static ?\WeakMap $open = null;
