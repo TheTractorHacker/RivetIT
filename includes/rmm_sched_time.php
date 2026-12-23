@@ -300,6 +300,10 @@ function rivetSchedWhenWords(array $spec): string
 /** "the group Shop kiosks" and the like, for the sentence. */
 function rivetSchedTargetPhrase(string $type, string $name): string
 {
+    if ($name === '' && $type !== 'all') {
+        return 'the chosen computers';   // nothing chosen yet (for example there is no group)
+    }
+
     return match ($type) {
         'group' => 'the group ' . $name,
         'tag' => 'the devices tagged ' . $name,

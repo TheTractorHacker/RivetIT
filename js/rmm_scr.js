@@ -165,7 +165,7 @@
             var inner = holder ? holder.querySelector('select') : null;
             var name = inner && inner.options[inner.selectedIndex] ? inner.options[inner.selectedIndex].text.replace(/\s*\(\d+ devices?\)$/, '') : '';
             var lead = { group: 'the group ', tag: 'the devices tagged ', client: 'the department ', site: 'the site ', device: 'the computer ', policy: 'the devices of the policy ' }[type] || '';
-            return lead + name;
+            return name ? lead + name : 'the chosen computers';
         }
         function waitWords(hours) {
             var s = Math.round(hours * 3600);

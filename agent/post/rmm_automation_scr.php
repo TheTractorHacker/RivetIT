@@ -292,7 +292,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if (($r['data']['state'] ?? '') === 'pending_approval') {
             rivetRmmAutoDone($r, 'Saved. The schedule does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
-        rivetRmmAutoDone($r, 'The schedule now includes computers managed by another RMM.', $back);
+        rivetRmmAutoDone($r, 'The schedule now includes computers managed by another management tool.', $back);
 
     case 'toggle_schedule':
         $on = ($_POST['enabled'] ?? '') === '1';

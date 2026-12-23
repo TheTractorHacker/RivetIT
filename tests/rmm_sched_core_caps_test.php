@@ -37,7 +37,7 @@ t('caps off: an old schedule is identical', $form($sched, $off), rivetRmmScrSche
 lacks('caps off: no start box', $base, 'Also run it when a computer starts');
 lacks('caps off: no follow offer', $form($sched, $off), 'Follow local time');
 has('caps off: the old daylight-saving text', $base, 'When daylight saving changes, this runs one hour earlier or later until you set the time again.');
-has('caps off: cron is UTC', $base, 'Advanced: a cron timetable (UTC)');
+has('caps off: cron is UTC', $base, 'Advanced: custom timetable (cron) in UTC');
 t('caps off: the cadence is as it was', rivetRmmScrCadence($sched, $winter), 'Every day at 05:00 CST (stored as 11:00 UTC)');
 
 // ---- a new schedule on a Core with both
@@ -52,7 +52,7 @@ lacks('the "earlier or later" note is gone', $n, 'one hour earlier or later');
 lacks('a new schedule has nothing to follow', $n, 'Follow local time');
 has('Advanced picks the zone', $n, 'name="cron_zone"');
 has('company time is the default zone of a new cron', $n, '<option value="company" data-label="America/Chicago" selected>');
-lacks('Advanced is no longer UTC only', $n, 'Advanced: a cron timetable (UTC)');
+lacks('Advanced is no longer UTC only', $n, 'Advanced: custom timetable (cron) in UTC');
 t('no inline handlers', preg_match('/\son[a-z]+\s*=\s*["\']/i', $n), 0);
 
 // ---- an old UTC schedule: it opens with its local time and is offered the move
@@ -113,14 +113,14 @@ if (method_exists(\RivetCore\Rmm\Scripts\CronSchedule::class, 'nextIn')) {   // 
 }
 
 // ---- the last runs say why they happened
-t('a run at its time', rivetRmmScrTriggerWords(['trigger' => 'time']), 'Its time');
+t('a run at its time', rivetRmmScrTriggerWords(['trigger' => 'time']), 'Scheduled time');
 t('a run because a computer started', rivetRmmScrTriggerWords(['trigger' => 'start']), 'A computer started');
 t('starts held back, whatever the reason', rivetRmmScrTriggerWords(['trigger' => 'held']), 'Held back');
 has('the hint names Fast Startup and links the docs', $n, 'turn Windows Fast Startup off on them so that every start counts (<a href="' . RIVET_SCHED_FASTSTART_DOC . '"');
 has('the link goes to the docs section', RIVET_SCHED_FASTSTART_DOC, 'ENDPOINT_AGENT.md#27-windows-fast-startup-and-schedules-that-run-when-a-computer-starts');
 t('the docs have that section, with the command and the hibernation note', (bool) preg_match('/^## 27\. Windows Fast Startup and schedules that run when a computer starts$/m', $docs = file_get_contents(__DIR__ . '/../docs/ENDPOINT_AGENT.md')) && str_contains($docs, 'powercfg /h off') && str_contains($docs, 'also turns off hibernation'), true);
 lacks('caps off: the hint is not there', $base, 'Fast Startup');
-t('an old Core says nothing and means its time', rivetRmmScrTriggerWords([]), 'Its time');
+t('an old Core says nothing and means its time', rivetRmmScrTriggerWords([]), 'Scheduled time');
 t('the field names live in one place', array_keys(RIVET_SCHED_CORE_FIELDS), ['on_start', 'timezone', 'trigger', 'start_notice', 'held_back']);
 
 echo $f === 0 ? "ok\n" : "$f FAILED\n";
