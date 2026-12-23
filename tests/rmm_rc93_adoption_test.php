@@ -59,6 +59,30 @@ $ok(rivetRmmScrLastResultNote(null) === '', 'nothing for a schedule that never r
 $q("UPDATE clients SET client_archived_at = NULL WHERE client_id = $client");
 $api = $before_api;
 
+// a run of the timetable that nobody could run, and "Run now" for a script no chosen computer can run
+$sh = $api('POST', ['scripts'], ['name' => 'Linux tidy', 'language' => 'bash', 'body' => 'true', 'params' => []]);
+$shId = (int) ($sh['data']['script']['script_id'] ?? 0);
+$r = $api('POST', ['schedules'], ['name' => 'Wrong OS', 'library_script_id' => $shId, 'target' => ['type' => 'device', 'id' => $win], 'enabled' => true, 'kind' => 'interval', 'interval_s' => 3600]);
+$wid = (int) ($r['data']['schedule']['schedule_id'] ?? 0);
+$q("INSERT INTO rmm_schedule_runs SET schedule_id = $wid, slot_at = UTC_TIMESTAMP(), started_at = UTC_TIMESTAMP(), finished_at = UTC_TIMESTAMP(), state = 'done'");
+$ctx = ['mysqli' => $db, 'uid' => 1, 'name' => 'admin', 'csrf' => 'tok', 'perm' => ['admin' => true, 'run_script' => true, 'run_saved' => true]];
+$vm = rivetRmmScrScheduleDetail($ctx, ['schedule_id' => $wid]);
+$html = rivetRmmScrScheduleDetailPage($vm, $ctx);
+$ok((int) ($vm['run_now']['can_run'] ?? -1) === 0 && !str_contains($html, 'value="run_schedule_now"') && str_contains($html, 'id="sch-no-run-now"') && str_contains($html, 'operating system'), '"Run now" is not offered and the page says why');
+$ok(str_contains($html, 'Nothing ran') && !str_contains($html, '>Done<'), 'the run that queued nothing says "Nothing ran"');
+$list = rivetRmmScrSchedulesView($ctx, []);
+foreach ($list['items'] as &$item) {
+    if ((int) $item['schedule_id'] === $wid) {   // the run above was inserted by hand: give the row the time the scheduler would have set
+        $item['last_run_at'] = '2026-01-01T00:00:00Z';
+        $d = $api('GET', ['schedules', $wid])['data'];
+        [$item['last_run'], $item['last_result']] = [$d['runs'][0], $d['last_result']];
+    }
+}
+unset($item);
+$lh = rivetRmmScrSchedulesPage($list, $ctx);
+$ok(str_contains($lh, 'Nothing ran. No computer of this target can run the script') && str_contains($lh, 'words-whole'), 'the list says so too');
+$ok(rivetSchedTargetPhrase('group', '') === 'the chosen computers', 'no group yet: no "on the group ."');
+
 // ClamAV
 $ok(rivetSecScanUncounted(['kind' => 'scan', 'scanned_files' => null, 'infected_files' => 0]), 'an applied scan without a count is "not reported"');
 $ok(!rivetSecScanUncounted(['kind' => 'scan', 'scanned_files' => null, 'infected_files' => null]) && !rivetSecScanUncounted(['kind' => 'scan', 'scanned_files' => 3, 'infected_files' => 0]), 'not for a waiting or a counted scan');
