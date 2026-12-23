@@ -257,7 +257,7 @@ function trustedToolingCommands(string $webUser, string $appDir, string $copy = 
     }
 
     return "d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && git -C \"\$d\" checkout -q <commit id from the release page>\n"
-        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload";
+        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload\nrm -rf \"\${d:?}\"";
 }
 
 /**

@@ -241,6 +241,7 @@ The app folder belongs to the web server account, so nothing in it is started as
 d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git "$d" && git -C "$d" checkout -q <commit id from the release page>
 bash "$d"/deploy/install-trusted-tooling.sh --web-user=www-data --app-dir=<app> --repoint-units
 systemctl daemon-reload
+rm -rf "${d:?}"   # delete the download when you are done
 ```
 
 `deploy/install.sh` on a new server is run from your own private clone, as described under Bare-metal.
