@@ -15,6 +15,11 @@ $fn = static function (string $name) use ($src): void {
 };
 $fn('rivetSecAppsChosen');
 $fn('rivetSecAppsPlan');
+$fn('rivetSecAppsBadDept');
+$ok(!rivetSecAppsBadDept([], 0) && !rivetSecAppsBadDept(['client_id' => '0'], 0) && !rivetSecAppsBadDept(['client_id' => '10'], 10), 'no department, or one of the person\'s');
+$ok(rivetSecAppsBadDept(['client_id' => '99'], 0) && rivetSecAppsBadDept(['client_id' => ['10']], 0), 'a department that resolves to "all" is refused');
+$ok(str_contains((string) file_get_contents("$root/agent/post/security_apps.php"), 'rivetSecAppsBadDept($_POST, $clientId)'), 'the post refuses it');
+$ok(str_contains($src, 'return $clientId > 0 ? [$clientId] : rivetRmmModule($ctx[\'mysqli\'])->authorizer()->visibleClientIds($ctx[\'uid\']);'), 'the review counts Core\'s scope, archived departments included');
 
 $post = (string) file_get_contents("$root/agent/post/security_apps.php");
 $ok(str_contains($post, 'rivetRmmAutoPostBegin($mysqli, \'patching\''), 'the post checks CSRF, the module and the switch');

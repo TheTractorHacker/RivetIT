@@ -33,6 +33,9 @@ if ($ids === [] || count($ids) > RIVET_SEC_APPS_BULK_MAX) {
 $ctx = ['mysqli' => $mysqli, 'uid' => $post['uid'], 'name' => $post['name']];
 $sel = rivetSecClient($ctx + ['perm' => []], $_POST);
 $clientId = $sel['id'];
+if (rivetSecAppsBadDept($_POST, $clientId)) {
+    $fail('That department is not available to you. Nothing was changed.');
+}
 $chosen = rivetSecAppsChosen(rivetSecAppsBuild($ctx, $sel['clients'], $clientId)['rows'], $ids, false, []);
 if ($chosen === []) {
     $fail('Those updates are no longer waiting. Nothing was changed.');

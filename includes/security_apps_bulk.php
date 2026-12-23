@@ -103,12 +103,21 @@ function rivetSecAppsN(int $n, string $one): string
     return $n . ' ' . $one . ($n === 1 ? '' : 's');
 }
 
-/** The departments a bulk action works in (null = every department, and computers without one). */
-function rivetSecAppsScope(array $ctx, array $clients, int $clientId): ?array
+/**
+ * The departments a bulk action reaches (null = every department, and computers without one). This is Core's scope, not the department picker's list: that list
+ * leaves archived departments out, while a decision without a department still changes their rows.
+ */
+function rivetSecAppsScope(array $ctx, int $clientId): ?array
 {
-    $visible = rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
+    return $clientId > 0 ? [$clientId] : rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
+}
 
-    return $clientId > 0 ? [$clientId] : ($visible === null ? null : array_keys($clients));
+/** A posted department that is not one of the person's must stop the action: falling back to "all departments" would widen it. */
+function rivetSecAppsBadDept(array $post, int $resolved): bool
+{
+    $asked = $post['client_id'] ?? '';
+
+    return $asked !== '' && $asked !== '0' && (!is_string($asked) || $asked !== (string) $resolved);
 }
 
 /** @return array<string,int> rivetSecAppsPlan() with the installation's policies and archived departments */
@@ -138,7 +147,7 @@ function rivetSecAppsReview(array $ctx, array $clients, int $clientId, bool $app
         return $o . rivetSecAlert('You selected ' . count($chosen) . ' updates. At most ' . RIVET_SEC_APPS_BULK_MAX . ' can be done at once: narrow the list with the filters and repeat.') . $back;
     }
     $ids = array_column($chosen, 'key');
-    $p = rivetSecAppsPlanFor($ctx, $ids, rivetSecAppsScope($ctx, $clients, $clientId), $approve);
+    $p = rivetSecAppsPlanFor($ctx, $ids, rivetSecAppsScope($ctx, $clientId), $approve);
     $what = rivetSecAppsN(count($ids), 'update');
     $lines = [];
     if ($approve) {

@@ -32,7 +32,9 @@ if (($review === 'approve' || $review === 'decline') && isset($_POST['csrf_token
     }
     $keep = array_filter(['client_id' => $clientId ?: ''] + $filter, static fn ($v): bool => $v !== '');
     $return = '/agent/security_apps.php' . ($keep === [] ? '' : '?' . http_build_query($keep, '', '&', PHP_QUERY_RFC3986));
-    if (!rivetRmmPatPerm($mysqli, (int) $session_user_id)['manage']) {
+    if (rivetSecAppsBadDept($_POST, $clientId)) {
+        echo rivetSecAlert('That department is not available to you. Nothing was changed.');
+    } elseif (!rivetRmmPatPerm($mysqli, (int) $session_user_id)['manage']) {
         echo rivetSecAlert('You may not approve or decline updates.');
     } else {
         $ids = array_values(array_filter(is_array($_POST['ids'] ?? null) ? $_POST['ids'] : [], 'is_string'));
