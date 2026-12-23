@@ -10,7 +10,7 @@ fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 ME="$(id -un)"; mkdir -p "$T/sd/sudoers.d"; : > "$T/sd/sudoers"; export RIVETIT_SUDOERS_FILE="$T/sd/sudoers" RIVETIT_SUDOERS_DIR="$T/sd/sudoers.d" RIVETIT_USER_GROUPS="$ME"   # this runner is itself sudo-capable
 printf '%s\n' "$ME" > "$T/web-user"
 run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-          source "$COMMON"; "$@" ) 2>&1; }
+          source "$COMMON"; as_app_user() { shift; "$@"; }; "$@" ) 2>&1; }   # this runner stands in for the web account too
 mk() { rm -rf "$T/app" "$T/victim" "$T/src"; mkdir -p "$T/app" "$T/victim" "$T/src/sub"; echo important > "$T/victim/important"; echo new > "$T/src/a.txt"; echo n2 > "$T/src/sub/b.txt"
        printf "<?php\n\$config_settings_enc_key = 'aa';\n" > "$T/app/config.php"; }
 HEX="$(printf 'ab%.0s' {1..16})"
@@ -25,28 +25,12 @@ mk; ln -s "$T/victim" "$T/app/uploads"; rsync -a --delete "$T/src/" "$T/app/uplo
 # 2. uploads is a symlink to a victim directory: refused, victim untouched
 mk; ln -s "$T/victim" "$T/app/uploads"
 o="$(run rivetit_sync_uploads "$T/src" "$T/app")"
-[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link\|link that cannot be used" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
-# 2b. a link the administrator made (this account stands in for root) to a folder of the web user: both the check and the restore accept it
-mk; mkdir "$T/data"; echo stale > "$T/data/stale.txt"; ln -s "$T/data" "$T/app/uploads"
-o="$(RIVETIT_TRUST_LINK_UID="$(id -u)" run rivetit_sync_uploads "$T/src" "$T/app")"
-[[ -L "$T/app/uploads" && -f "$T/data/a.txt" && ! -e "$T/data/stale.txt" ]] && ok "a usable linked uploads folder is restored into" || bad "usable link: $o"
-# 2c. the same link to a folder that holds the app is refused
-mk; ln -s "$T" "$T/app/uploads"; o="$(RIVETIT_TRUST_LINK_UID="$(id -u)" run rivetit_sync_uploads "$T/src" "$T/app")"
-[[ -f "$T/victim/important" && ! -e "$T/a.txt" ]] && grep -q "link that cannot be used" <<<"$o" && ok "a link to a folder holding the app is refused" || bad "app folder: $o"
-rm -rf "$T/data"
-# 3. uploads swapped for a symlink AFTER the check (race): the restore still goes to the directory that was checked and opened
-mk; mkdir "$T/app/uploads"
-swap_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-    source "$COMMON"
-    # rsync shim: right before it runs, the web user replaces uploads/ with a symlink to the victim
-    rsync() { mv "$T/app/uploads" "$T/app/uploads.real"; ln -s "$T/victim" "$T/app/uploads"; command rsync "$@"; }
-    rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
-o="$(swap_run)"
-[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && ok "uploads swapped for a symlink during the restore: victim untouched (work went through the opened inode)" || bad "race: victim modified: $o"
+[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link\|uploads is a link" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
+# 3. uploads replaced during the restore: tests/deploy_uploads_swap.sh
 # 3b. a symlink planted AFTER the rsync step (shim rsync plants it once the real one finished): root must not chown/chmod through it
 mk; mkdir "$T/app/uploads"; echo secret > "$T/victim/target"; chmod 600 "$T/victim/target"; before="$(stat -c '%a %U %G' "$T/victim/target")"; sum="$(sha256sum < "$T/victim/target")"
 plant_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-    source "$COMMON"
+    source "$COMMON"; as_app_user() { shift; "$@"; }
     rsync() { command rsync "$@"; local r=$?; ln -s "$T/victim/target" "$T/app/uploads/a.txt.planted"; ln -sf "$T/victim/target" "$T/app/uploads/a.txt"; return $r; }
     rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
 o="$(plant_run)"; rc=$?

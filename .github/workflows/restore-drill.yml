@@ -53,6 +53,7 @@ jobs:
           sha="$(sudo -u www-data git -C "$app" rev-parse HEAD)"
           sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir="$app" --refresh-tooling --trust-commit="$sha"
           sudo env RIVETIT_DISPOSABLE=1 bash tests/deploy_refresh_other_owner.sh
+          sudo env RIVETIT_DISPOSABLE=1 bash tests/deploy_uploads_swap.sh   # as the real web account, uploads/ exchanged while the scripts run
       - name: Carry what was kept off the server to the new one
         run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
