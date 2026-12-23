@@ -75,8 +75,8 @@ $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by g
 chmod("$r/.git/config", 0644); chmod("$r/.git", 0775);
 // group write counts only when someone else gets it, so what is expected here depends on this account's group
 $g = releaseGitRepoGuard($r);
-$ok(($g !== null) === releaseGroupWriteShared("$r/.git", filegroup("$r/.git"), fileowner("$r/.git")), 'group-writable .git: refused exactly when another account is in the group');
-$ok(releaseGroupWriteShared("$r/.git", 2147480000, fileowner("$r/.git")) === true, 'a group that cannot be looked up counts');
+$ok(($g !== null) === releaseGroupWriteShared("$r/.git", fileowner("$r/.git")), 'group-writable .git: refused exactly when another account is in the group');
+$ok(releaseGroupWriteShared("$r/.git/missing", fileowner("$r/.git")) === true, 'what cannot be checked counts');
 chmod("$r/.git", 0777);
 $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'world-writable .git refused');
 // no waiver exists any more: the old environment override is ignored, and the refusal names the exact fix

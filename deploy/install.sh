@@ -701,7 +701,7 @@ install_fix_config_perms() {
     local c="${APP_DIR}/config.php"
     [[ -f "${c}" && ! -L "${c}" ]] || return 0
     command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
-    ( cd / && runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
+    ( cd / && rivetit_unlocked runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
 }
 
 set_file_permissions() {
@@ -712,12 +712,12 @@ set_file_permissions() {
     local _pd
     for _pd in "${UPLOAD_SUBDIRS[@]}"; do
         if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
-            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
+            ( cd / && rivetit_unlocked runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
         fi
     done
     # IT-RT20: as the web user from /: it owns the tree after the chown, so a link it plants is never followed by root.
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
 
     # Re-widen exactly what the app needs to write to or execute directly.
     # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
@@ -725,7 +725,7 @@ set_file_permissions() {
     for _d in uploads backups; do
         if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
-        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
+        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
     # Where a restore from the setup wizard (the web user) puts files that do not belong in uploads/: outside the web root, private to it.
     [[ -d /var/lib/rivetit ]] || install -d -m 0755 /var/lib/rivetit
@@ -737,19 +737,19 @@ set_file_permissions() {
     # practice here since "other" still can't read it to run it, but it's
     # unintended and easy to avoid).
     if [[ -f "${APP_DIR}/scripts/setup_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
     fi
     if [[ -f "${APP_DIR}/scripts/update_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
     fi
     if [[ -d "${APP_DIR}/deploy" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/vendor/rivet/rivet-core/scripts" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/cron" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi
     success "Ownership and permissions set."
 }

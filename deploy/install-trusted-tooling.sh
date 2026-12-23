@@ -188,6 +188,12 @@ if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" ! -user "${GOWNER}" ! -type l -print -quit 2>/dev/null || true)"; why="not owned by '${GOWNER}'"; }
     [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" -perm -002 ! -type l -print -quit 2>/dev/null || true)"; why="writable by everyone"; }
     [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" "${APP}/.git/config" -maxdepth 0 -perm -020 -print0 2>/dev/null | rivetit_group_write_shared "${GOWNER}")"; why="writable by another account through its group or an ACL"; }
+    # For an owner with administrator rights update.sh refuses these parts too.
+    if [[ -z "${bad}" ]] && { [[ "$(id -u -- "${GOWNER}")" == 0 ]] || rivetit_user_sudo_capable "${GOWNER}" >/dev/null; }; then
+        parts=(); for p in "${RIVETIT_GIT_CODE_PARTS[@]}"; do [[ ! -e "${APP}/${p}" ]] || parts+=("${APP}/${p}"); done
+        [[ ${#parts[@]} -eq 0 ]] || bad="$( { find -P "${parts[@]}" -perm -020 ! -type l -print0 2>/dev/null || true; } | rivetit_group_write_shared "${GOWNER}")"
+        why="writable by another account, while '${GOWNER}' has administrator rights"
+    fi
     if [[ -n "${bad}" ]]; then
         echo "Git guard: found ${bad}, which is ${why} (Update App and update.sh will refuse)."
         echo "  Another account could have changed this code. Do not run git there. Make a backup, set up a fresh installation from the official"

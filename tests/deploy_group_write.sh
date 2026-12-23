@@ -4,7 +4,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
 fail=0; ok(){ echo "PASS  $1"; }; bad(){ echo "FAIL  $1"; fail=1; }
-eval "$(sed -n '/^RIVETIT_UMASK=/p; /^rivetit_group_write_shared() {/,/^}/p' "$ROOT/deploy/lib/common.sh")"
+# shellcheck source=../deploy/lib/common.sh
+source "$ROOT/deploy/lib/common.sh"; set +e
 : >"$T/f"; chmod 664 "$T/f"; me="$(id -un)"
 first() { printf '%s\0' "$T/f" | rivetit_group_write_shared "$1"; }
 [[ "$(first no-such-account)" == "$T/f" ]] && ok "a group that reaches another account counts" || bad "shared group not seen"

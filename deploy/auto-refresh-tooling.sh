@@ -62,9 +62,9 @@ web_run() {
     local out="$1" owner; shift
     if _rivetit_is_root; then
         owner="$(rivetit_web_user "${APP}")" || return 1
-        ( exec {OWN}<&-; exec timeout -k 5 30 runuser -u "${owner}" -- "${RIVETIT_UMASK[@]}" "$@" ) >"${out}" 2>/dev/null </dev/null
+        rivetit_unlocked timeout -k 5 30 runuser -u "${owner}" -- "${RIVETIT_UMASK[@]}" "$@" >"${out}" 2>/dev/null </dev/null
     else
-        ( exec {OWN}<&-; exec timeout -k 5 30 "$@" ) >"${out}" 2>/dev/null </dev/null
+        rivetit_unlocked timeout -k 5 30 "$@" >"${out}" 2>/dev/null </dev/null
     fi
 }
 # A failed --enable leaves whatever was working before exactly as it was, status included.
@@ -113,11 +113,19 @@ else
 fi
 
 WORK="$(mktemp -d "${DEST}/refresh.XXXXXX")"; chmod 700 "${WORK}"
-DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0
+DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0; HELD=0
 # A failed --enable leaves tools, records, settings and units exactly as they were.
 saved=("${STATE}" "${CORE}" "${DONE}" "${CONF}" "${STATUS}" "${OFF}" "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer")
 rollback() {
-    local i f
+    local i f r
+    # Never replace deploy/ while a backup or restore may be running it.
+    if [[ "${HELD}" -eq 0 ]]; then
+        exec {r}<"${DEST}/tools.lock"
+        if ! flock -x -w "${SWAP_WAIT}" "${r}"; then
+            echo "A backup or restore is running, so the newly installed tools stay. Run --enable again when it has finished." >&2
+            return 0
+        fi
+    fi
     if [[ "${had_copy}" -eq 1 ]]; then rm -rf "${DEST:?}/deploy"; cp -a "${DEST}/deploy.previous" "${DEST}/deploy"; else rm -rf "${DEST:?}/deploy"; fi
     rm -rf "${DEST:?}/rmm"
     [[ ! -d "${WORK}/before/rmm" ]] || cp -a "${WORK}/before/rmm" "${DEST}/rmm"
@@ -204,6 +212,7 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     else
         flock -x -w "${ENABLE_WAIT}" "${TOOLS}" || refuse "a backup or restore kept running; try again later"
     fi
+    HELD=1
     mkdir "${WORK}/before"
     for i in "${!saved[@]}"; do [[ ! -f "${saved[$i]}" ]] || cp -a "${saved[$i]}" "${WORK}/before/${i}"; done
     [[ ! -d "${DEST}/rmm" ]] || cp -a "${DEST}/rmm" "${WORK}/before/rmm"
@@ -231,7 +240,7 @@ for p in json.load(sys.stdin)["packages"]:
     record "${STATE}" "${HINT}"
     record "${DONE}" ""
     INSTALLED="${HINT}"
-    flock -u "${TOOLS}"
+    flock -u "${TOOLS}"; HELD=0
 
     if [[ "${MODE}" == "enable" ]]; then
         printf 'app_dir=%s\nchannel=%s\nupstream=%s\n' "${APP}" "${CHANNEL}" "${UPSTREAM}" > "${CONF}"
@@ -256,6 +265,7 @@ if [[ "${MODE}" == "enable" ]]; then
 else
     flock -x -w "${SWAP_WAIT}" "${TOOLS2}" || { echo "A backup, restore or update is running; the remaining steps come next time."; exit 0; }
 fi
+HELD=1
 problem=""
 core_ref="$(cat "${CORE}" 2>/dev/null || true)"
 if [[ "${TEST}" -eq 1 ]]; then

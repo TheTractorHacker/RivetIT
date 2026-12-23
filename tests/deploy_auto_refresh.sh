@@ -159,7 +159,9 @@ fresh e
 at "$old"; enable --accept-app-version; before="$(snap)"; at "$new"
 # a backup that starts right after the swap (the stand-in for logger runs just then) and holds the lock past the wait
 mkdir -p "$D/late"; printf '#!/bin/sh\nflock -s "%s" sleep 8 >/dev/null 2>&1 </dev/null &\nsleep 0.5\n' "$D/dest/tools.lock" >"$D/late/logger"; chmod +x "$D/late/logger"
-PATH="$D/late:$PATH" enable; fails_clean "a backup starting between the two steps"
+PATH="$D/late:$PATH" enable
+# the backup holds the lock, so the tools are not swapped back under it: the new ones stay
+[[ $rc -ne 0 && "$(installed)" == "$new" && "$out" == *"newly installed tools stay"* ]] && ok "a backup starting between the two steps: fails, and does not replace the tools without the lock" || bad "late rc=$rc: $out"
 [[ "$out" != *"refresh is on"* ]] && ok "and it does not say it is on" || bad "says on: $out"
 
 fresh f
