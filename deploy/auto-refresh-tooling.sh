@@ -62,7 +62,7 @@ web_run() {
     local out="$1" owner; shift
     if _rivetit_is_root; then
         owner="$(rivetit_web_user "${APP}")" || return 1
-        ( exec {OWN}<&-; exec timeout -k 5 30 runuser -u "${owner}" -- "$@" ) >"${out}" 2>/dev/null </dev/null
+        ( exec {OWN}<&-; exec timeout -k 5 30 runuser -u "${owner}" -- "${RIVETIT_UMASK[@]}" "$@" ) >"${out}" 2>/dev/null </dev/null
     else
         ( exec {OWN}<&-; exec timeout -k 5 30 "$@" ) >"${out}" 2>/dev/null </dev/null
     fi

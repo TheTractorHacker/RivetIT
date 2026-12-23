@@ -86,14 +86,14 @@ $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'symlink'), 's
 // install-trusted-tooling.sh only reports the git guard; --fix-git-perms was removed (real script, temp app tree)
 $app = "$t/appfix"; mkdir("$app"); mkdir("$app/scripts"); file_put_contents("$app/scripts/update_cli.php", '<?php');
 mkdir("$app/deploy"); $sh("cp -r $root/deploy/. $app/deploy/");
-$sh("git init -q $app && chmod -R g+w $app/.git");
+$sh("git init -q $app && chmod -R g+w $app/.git && chmod o+w $app/.git/config");
 $run = fn (string $fl) => $sh("cd $app/deploy && RIVETIT_TRUST_TEST_NONROOT=1 bash ./install-trusted-tooling.sh --dest=$t/dest $fl");
 $o = $run('');
-$ok(str_contains($o, 'docs/DEPLOYMENT.md') && !preg_match('/chown|chmod|git status|--fix-git-perms/', $o) && (fileperms("$app/.git/config") & 0020) !== 0, 'a writable .git: points to the documentation and changes nothing');
+$ok(str_contains($o, 'docs/DEPLOYMENT.md') && !preg_match('/chown|chmod|git status|--fix-git-perms/', $o) && (fileperms("$app/.git/config") & 0022) === 0022, 'a writable .git: points to the documentation and changes nothing');
 $o = $run('--fix-git-perms');
 $ok(str_contains($o, 'no longer changes anything') && (fileperms("$app/.git/config") & 0020) !== 0, 'the removed flag changes nothing and says where to look');
 $sh("chmod -R go-w $app/.git"); $o = $run('');
-$ok(str_contains($o, 'not group/other-writable'), 'a protected .git is reported as fine');
+$ok(str_contains($o, 'not writable by any other account'), 'a protected .git is reported as fine');
 // 6. the update path refuses before any git fetch/pull and before composer
 $r = $mk('apply'); $set($r, 'remote.origin.uploadpack', "sh -c 'touch $mark' --");
 @unlink($mark); $composer = false;
@@ -103,7 +103,7 @@ $ok($res['ok'] === false && str_contains($res['message'], 'Update refused') && !
 // 7. update.sh: the real git_repo_guard function (extracted verbatim) with real repos
 $src = (string) file_get_contents("$root/deploy/update.sh");
 $a = strpos($src, 'GIT_FORBIDDEN_KEYS_RE='); $b = strpos($src, 'run_git_pull() {');
-file_put_contents("$t/guard.sh", "die() { echo \"DIE: \$*\"; exit 1; }\n" . substr($src, $a, $b - $a));
+file_put_contents("$t/guard.sh", "die() { echo \"DIE: \$*\"; exit 1; }\nrivetit_group_write_shared() { cat; }\n" . substr($src, $a, $b - $a));
 $me = trim($sh('id -un'));
 $gs = fn (string $repo, string $env = '') => trim($sh("$env bash -c 'source $t/guard.sh; git_repo_guard " . escapeshellarg($repo) . " $me; echo RC=\$?'"));
 $o = $gs($clean); $ok(str_contains($o, "RC=0") && !str_contains($o, "DIE"), "update.sh guard passes a clean repo: $o");

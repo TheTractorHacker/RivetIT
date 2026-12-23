@@ -180,13 +180,26 @@ fi
 APP="${APP_ARG:-$(dirname "${SRC}")}"
 if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
-    mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
-    if [[ -L "${APP}/.git" || -L "${APP}/.git/config" || "${#BADGIT[@]}" -gt 0 ]]; then
-        echo "Git guard: ${APP}/.git is a link, holds entries not owned by '${GOWNER}', or is group/other-writable (Update App and update.sh will refuse)."
+    # Serious: a link, another owner, world-writable, or .git or .git/config writable by someone else (those last make updates refuse).
+    # Group write elsewhere matters only when the group or an ACL reaches another account (rivetit_group_write_shared).
+    bad=""; why=""
+    if [[ -L "${APP}/.git" ]]; then bad="${APP}/.git"; why="a link"
+    elif [[ -L "${APP}/.git/config" ]]; then bad="${APP}/.git/config"; why="a link"; fi
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" ! -user "${GOWNER}" ! -type l -print -quit 2>/dev/null || true)"; why="not owned by '${GOWNER}'"; }
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" -perm -002 ! -type l -print -quit 2>/dev/null || true)"; why="writable by everyone"; }
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" "${APP}/.git/config" -maxdepth 0 -perm -020 -print0 2>/dev/null | rivetit_group_write_shared "${GOWNER}")"; why="writable by another account through its group or an ACL"; }
+    if [[ -n "${bad}" ]]; then
+        echo "Git guard: found ${bad}, which is ${why} (Update App and update.sh will refuse)."
         echo "  Another account could have changed this code. Do not run git there. Make a backup, set up a fresh installation from the official"
         echo "  address and restore the backup there: docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
     else
-        echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
+        shared="$( { find -P "${APP}/.git" -perm -020 ! -type l -print0 2>/dev/null || true; } | rivetit_group_write_shared "${GOWNER}")"
+        if [[ -n "${shared}" ]]; then
+            echo "Git guard: found ${shared}, which belongs to '${GOWNER}' and is writable by another account through its group or an ACL."
+            echo "  A reinstall is not needed for this alone. Check who is in that group."
+        else
+            echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not writable by any other account."
+        fi
     fi
 fi
 # The vendor RMM PostgreSQL scripts: a root-owned, hash-pinned copy outside the app tree (see the header). Never installed unpinned.

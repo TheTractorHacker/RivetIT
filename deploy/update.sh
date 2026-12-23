@@ -121,7 +121,7 @@ refresh_rmm_scripts() {
 refresh_trusted_copy() {
     local stage rc=0 head=""
     if [[ -z "${TRUST_COMMIT}" ]]; then
-        [[ -n "${OWNER}" ]] && head="$(sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse HEAD 2>/dev/null || true)"
+        [[ -n "${OWNER}" ]] && head="$(sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" env "${GIT_SAFE_ENV[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse HEAD 2>/dev/null || true)"
         warn "The root-owned tooling copy in ${RIVETIT_TRUSTED_DIR}/deploy was NOT refreshed (it is only refreshed from a commit you name, never from the web folder)."
         warn "If deploy/ changed in this update, verify the commit (the checkout is now at: ${head:-unknown}) against the project's release, then run:"
         warn "  sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<that 40-character commit id>"
@@ -327,7 +327,8 @@ require_owner_code_protected() {
     if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
     local -a foreign=( '!' -user root '!' -user "${owner}" )
     local -a linked=( -type l '!' -path '*/vendor/bin/*' )
-    local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
+    local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm -002 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
+    local -a grouped=( '!' -type l -perm -020 -print0 )   # group write counts only when someone else gets it
     local -a alien=( '(' '(' "${foreign[@]}" ')' -o '(' "${linked[@]}" ')' ')' -print -quit )   # what no permission change can put right
     local parent; parent="$(dirname -- "${app}")"
     hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
@@ -348,6 +349,13 @@ require_owner_code_protected() {
         printf '%s' "${out}"
     }
     hit="$(_owner_scan bad)" || die "Refusing to update: could not check the code in ${app}."
+    if [[ -z "${hit}" ]]; then
+        hit="$(set -o pipefail
+               { find "${app}" "${top[@]}" "${grouped[@]}" \
+                 && { [[ ! -d "${app}/config" ]] || find "${app}/config" -name '*.php' "${grouped[@]}"; } \
+                 && { [[ ${#dirs[@]} -eq 0 ]] || find "${dirs[@]}" "${grouped[@]}"; }; } | rivetit_group_write_shared "${owner}")" \
+            || die "Refusing to update: could not check the code in ${app}."
+    fi
     [[ -n "${hit}" ]] || return 0
     local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
     odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
@@ -357,7 +365,7 @@ require_owner_code_protected() {
     # What another account could write inside .git is not repaired in place: it may hold planted settings.
     local -a code=() gitdirs=()
     for d in "${dirs[@]}"; do if [[ "${d}" == "${app}/.git/"* ]]; then gitdirs+=("${d}"); else code+=("${d}"); fi; done
-    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm /022 -print -quit)" ]]; then
+    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm -002 -print -quit)$(find "${gitdirs[@]}" '!' -type l -perm -020 -print0 | rivetit_group_write_shared "${owner}")" ]]; then
         die "${why} Do not run git there or change its permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     fi
     # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
@@ -394,7 +402,7 @@ git_repo_guard() {
         else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
         read -r u m < <(stat -c '%U %a' -- "${p}")
         [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. ${repair}"
-        if (( (8#${m} & 8#022) != 0 )); then
+        if (( (8#${m} & 8#002) != 0 )) || { (( (8#${m} & 8#020) != 0 )) && [[ -n "$(printf '%s\0' "${p}" | rivetit_group_write_shared "${owner}")" ]]; }; then
             die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. ${repair}"
         fi
     done
@@ -408,7 +416,7 @@ git_repo_guard() {
 run_git_pull() {
     local before_hash after_hash
     git_repo_guard "${APP_DIR}" "${OWNER}"
-    before_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    before_hash="$(sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
     announce "Running scripts/update_cli.php --update (git pull) as ${OWNER}."
     # Deliberately --update, never --force_update — see this script's own
@@ -418,11 +426,11 @@ run_git_pull() {
     # successful" / "Already up to date." messages reach the log verbatim,
     # per this script's own requirement to surface that output, not
     # swallow it.
-    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update; then
+    if ! sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update; then
         die "scripts/update_cli.php --update failed (see its output above). Database migrations were NOT run."
     fi
 
-    after_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    after_hash="$(sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     if [[ "${before_hash}" == "${after_hash}" ]]; then
         info "Code unchanged (still at ${after_hash})."
     else
@@ -435,14 +443,14 @@ run_git_pull() {
 run_preflight() {
     grep -q "preflight" "${APP_DIR}/scripts/update_cli.php" || return 0
     announce "Checking that the database account can take this update."
-    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --preflight; then
+    if ! sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --preflight; then
         die "Update stopped by the pre-update check (see above). No app file and no database was changed."
     fi
 }
 
 run_db_migrations() {
     announce "Running scripts/update_cli.php --update_db as ${OWNER}."
-    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
+    if ! sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
         die "scripts/update_cli.php --update_db failed (see its output above). Code was already updated by the previous step — the database schema may now be behind the code. Investigate before running the app."
     fi
 }
@@ -462,7 +470,7 @@ run_composer_install() {
     fi
 
     announce "Running composer install as ${OWNER}."
-    if ! sudo -u "${OWNER}" bash -c "cd '${APP_DIR}' && composer install --no-dev --optimize-autoloader --no-interaction"; then
+    if ! sudo -u "${OWNER}" "${RIVETIT_UMASK[@]}" bash -c "cd '${APP_DIR}' && composer install --no-dev --optimize-autoloader --no-interaction"; then
         die "composer install failed (see its output above). Code was updated but database migrations have not run. Investigate before running the app."
     fi
     success "composer dependencies refreshed."

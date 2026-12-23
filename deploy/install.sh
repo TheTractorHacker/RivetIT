@@ -1348,7 +1348,7 @@ create_instance_keyfile() {
     chmod 711 "${parent}"
     work="${parent}/w"
     install -d -o www-data -m 0700 -- "${work}"
-    ( cd "${APP_DIR}" && sudo -u www-data php -r 'require $argv[1] . "/vendor/autoload.php"; $r = \ITFlow\Crypto\KeyAdmin::generate($argv[2], true, ""); echo "Key file made (kid " . $r["kid"] . ", fingerprint " . $r["fingerprint"] . ")\n";' "${APP_DIR}" "${work}/keys.json" ) \
+    ( cd "${APP_DIR}" && sudo -u www-data "${RIVETIT_UMASK[@]}" php -r 'require $argv[1] . "/vendor/autoload.php"; $r = \ITFlow\Crypto\KeyAdmin::generate($argv[2], true, ""); echo "Key file made (kid " . $r["kid"] . ", fingerprint " . $r["fingerprint"] . ")\n";' "${APP_DIR}" "${work}/keys.json" ) \
         || die "Could not generate the key ring for ${kf}."
     chown root:root "${work}"; chmod 700 "${work}"
     f="${work}/keys.json"
@@ -1422,7 +1422,7 @@ run_app_setup() {
     # log — disable tracing for exactly this one invocation, nothing else.
     set +x
     local setup_status=0
-    if ( cd "${APP_DIR}/scripts" && sudo -u www-data env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php "${setup_args[@]}" ); then
+    if ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php "${setup_args[@]}" ); then
         setup_status=0
     else
         setup_status=$?
@@ -1480,7 +1480,7 @@ run_app_restore() {
     # below) is always already known here, so there is no legitimate prompt
     # to wait on — only a risk of silently hanging on STDIN if that were
     # ever untrue in an unattended run.
-    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" php setup_cli.php \
+    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" php setup_cli.php \
         --config-only --non-interactive --host=localhost --username="${DB_NAME}" --database="${DB_NAME}" --base-url="${DOMAIN}" ); then
         set -x
         die "scripts/setup_cli.php --config-only failed. See its output above."
@@ -1528,7 +1528,7 @@ run_db_migrations() {
     info "Bringing the database schema up to date (scripts/update_cli.php --update_db)..."
     local i out
     for (( i = 1; i <= 200; i++ )); do
-        if ! out="$( cd "${APP_DIR}/scripts" && sudo -u www-data php update_cli.php --update_db 2>&1 )"; then
+        if ! out="$( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" php update_cli.php --update_db 2>&1 )"; then
             error "update_cli.php --update_db failed: ${out}"
             return 1
         fi
@@ -1544,7 +1544,7 @@ run_db_migrations() {
 # apply_network_settings(): writes the proxy count / Cloudflare answers into the app's settings.
 apply_network_settings() {
     info "Recording network path: ${LOCAL_PROXIES} local reverse prox$([[ "${LOCAL_PROXIES}" -eq 1 ]] && echo y || echo ies), Cloudflare $([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)..."
-    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data php set_network_cli.php --proxies="${LOCAL_PROXIES}" --cloudflare="$([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)" ); then
+    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" php set_network_cli.php --proxies="${LOCAL_PROXIES}" --cloudflare="$([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)" ); then
         warn "Could not save the network path. Set it later in Admin > Security > Network path."
         return 0
     fi

@@ -2209,6 +2209,52 @@ _cleanup_tmpfiles() {
         fi
     done
 }
+# Put between `sudo -u <owner>` / `runuser -u <owner> --` and the command for every git, composer and update_cli call run as the owner.
+# On Ubuntu, classic sudo gives an account with a same-named group umask 002, and what git or composer then writes is group-writable.
+# It has to be set inside the child: the account switch sets the umask anew.
+RIVETIT_UMASK=(sh -c 'umask 022; exec "$@"' sh)
+
+# rivetit_group_write_shared OWNER: reads NUL-separated paths that have the group write bit; prints the first one where that bit lets
+# someone other than OWNER (or root) write, and nothing when none does. It counts when the group has another member (listed, or through
+# their primary group), when the entry carries a POSIX ACL (the group bits then show only the mask), or when any of that can't be checked.
+rivetit_group_write_shared() {
+    local owner="$1" p
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -I -c '
+import errno, grp, os, pwd, sys
+owner = sys.argv[1]
+paths = [p for p in sys.stdin.buffer.read().split(b"\0") if p]
+primary, cache = {}, {}
+for u in pwd.getpwall():
+    primary.setdefault(u.pw_gid, set()).add(u.pw_name)
+def others(gid):
+    if gid not in cache:
+        try:
+            cache[gid] = bool((set(grp.getgrgid(gid).gr_mem) | primary.get(gid, set())) - {owner, "root"})
+        except KeyError:
+            cache[gid] = True
+    return cache[gid]
+def acl(p):
+    try:
+        return any(n.startswith("system.posix_acl_") for n in os.listxattr(p, follow_symlinks=False))
+    except OSError:
+        return True
+for p in paths:
+    try:
+        shared = others(os.lstat(p).st_gid) or acl(p)
+    except OSError:
+        shared = True
+    if shared:
+        sys.stdout.buffer.write(p)
+        break
+' "${owner}" && return 0
+        echo "(group membership could not be checked)"
+        return 0
+    fi
+    IFS= read -r -d '' p && printf '%s' "${p}"
+    return 0
+}
+
 # ignore_git_filemode APP_DIR [OWNER]: install.sh's set_file_permissions rewrites every file to 640/750, which git sees as
 # mode changes on the tracked executables (cron/*.php, scripts/*.php, deploy/*.sh). A later `git pull` that touches any of
 # them aborts with "Your local changes would be overwritten", leaving the instance un-updatable. Mode bits are not content,
@@ -2217,7 +2263,7 @@ ignore_git_filemode() {
     local app="${1:?app dir}" owner="${2:-}"
     [[ -d "${app}/.git" ]] || return 0
     local -a g=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
-    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
+    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" "${RIVETIT_UMASK[@]}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
     [[ "$("${g[@]}" config --get core.fileMode 2>/dev/null || true)" == "false" ]] && return 0
     "${g[@]}" config core.fileMode false || warn "Could not set core.fileMode=false in ${app}; a later update may be blocked by file-mode differences."
 }
