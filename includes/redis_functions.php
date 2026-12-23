@@ -7,7 +7,7 @@
  * 6379 is already bound by an unrelated Docker stack on this host.
  */
 
-require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/vendor_autoload.php';
 require_once __DIR__ . '/redis_channels.php';
 
 // Connection settings: RIVETIT_REDIS_* environment variables, then Administration > Redis, then the built-in

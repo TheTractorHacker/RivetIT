@@ -17,7 +17,7 @@
         "mcp/sdk": "^0.8.1",
         "nyholm/psr7": "^1.8",
         "psr/simple-cache": "^3.0",
-        "rivet/rivet-core": "dev-main#69e20175e9ff80192eb131148d09d743a825f486 as 1.0.0-rc.91"
+        "rivet/rivet-core": "^1.0.0-rc.91"
     },
     "autoload": {
         "psr-4": {

@@ -9,6 +9,7 @@
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
 require_once "../includes/app_version.php";
+require_once __DIR__ . '/../../deploy/lib/sql_restore.php';
 
 @set_time_limit(0);
 @ini_set('memory_limit', '1024M');
@@ -335,7 +336,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             $cr2 = $mysqli->query("SHOW CREATE TRIGGER {$qtr}");
             if ($cr2) {
                 $row = $cr2->fetch_assoc();
-                $sql = $row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? '');
+                $sql = rivetSqlRewriteString($row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? ''));
                 $cr2->close();
                 // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
                 fwrite_ln($fh, "DROP TRIGGER IF EXISTS {$qtr};");
@@ -353,9 +354,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     // --routines. This install currently defines none (verified via information_schema.ROUTINES),
     // but the two backup tools must stay equivalent regardless of what any given install has, or a
     // routine added later would silently vanish from every admin-panel backup while still showing
-    // up fine in a deploy/backup.sh one. DEFINER is intentionally kept as-is (SHOW CREATE
-    // PROCEDURE/FUNCTION always includes it) - same as mysqldump's own default behavior, and this
-    // app's DB user already has CREATE ROUTINE-equivalent rights from its own schema.
+    // up fine in a deploy/backup.sh one. DEFINER account names are written as CURRENT_USER
+    // (deploy/lib/sql_restore.php), so the dump imports on a server with another account.
     $dbNameRow = $mysqli->query('SELECT DATABASE() AS db')?->fetch_assoc();
     $dbName = $dbNameRow['db'] ?? '';
     if ($dbName !== '') {
@@ -378,6 +378,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $sql = $row['Create ' . ucfirst(strtolower($routineType))] ?? '';
                 $cr3->close();
                 if ($sql === '') continue;
+                $sql = rivetSqlRewriteString($sql);
                 fwrite_ln($fh, "DROP {$routineType} IF EXISTS {$qrn};");
                 fwrite_ln($fh, "DELIMITER $$");
                 fwrite_ln($fh, $sql);
@@ -397,7 +398,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         $vr = $mysqli->query("SHOW CREATE VIEW `" . str_replace('`', '``', (string) $view) . "`");
         if ($vr) {
             $row = $vr->fetch_assoc();
-            $viewSql[$view] = (string) ($row['Create View'] ?? '');
+            $viewSql[$view] = rivetSqlRewriteString((string) ($row['Create View'] ?? ''));
             $vr->close();
         }
     }
@@ -601,6 +602,10 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
         }
         $cmd = \RivetCore\Rmm\Store\BackupHook::command('postgres', $cfg, dirname(__DIR__, 2) . '/vendor/rivet/rivet-core');
         $env = $cmd['env'] + ['PATH' => '/usr/local/bin:/usr/bin:/bin'];
+        if (!is_file($cmd['argv'][0]) || !is_readable($cmd['argv'][0])) {
+            $error = 'the PostgreSQL dump script is missing or cannot be read (' . $cmd['argv'][0] . '). Run "composer install --no-dev" in the install folder';
+            return false;
+        }
         if ($cfg->password() !== '') {
             $passFile = tempnam(sys_get_temp_dir(), 'rivetit-pgpass-');
             @chmod($passFile, 0600);
@@ -614,10 +619,11 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
             return false;
         }
         @chmod($outFile, 0600);
-        $proc = proc_open($cmd['argv'], [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => ['pipe', 'w']], $pipes, null, $env);
+        // Through bash, so that the backup does not depend on the file mode composer or the installer left on the script.
+        $proc = proc_open(array_merge(['/bin/bash'], $cmd['argv']), [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => ['pipe', 'w']], $pipes, null, $env);
         if (!is_resource($proc)) {
             fclose($out);
-            $error = 'pg_dump could not be started';
+            $error = 'the PostgreSQL dump script could not be started with /bin/bash';
             return false;
         }
         $stderr = stream_get_contents($pipes[2], 4096) ?: '';
@@ -626,8 +632,7 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
         fclose($out);
         if ($rc !== 0 || !is_file($outFile) || filesize($outFile) === 0) {
             // The exit status and a short, single-line tail of pg_dump's own message (it never prints the password).
-            $tail = trim(preg_replace('/\s+/', ' ', $stderr) ?? '');
-            $error = 'pg_dump of the RMM store failed (exit ' . $rc . ')' . ($tail !== '' ? ': ' . substr($tail, 0, 200) : '');
+            $error = backup_rmm_postgres_reason($rc, $stderr);
             return false;
         }
         return true;
@@ -640,6 +645,20 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
             @unlink($passFile);
         }
     }
+}
+
+/** Why the PostgreSQL dump failed, in words an administrator can act on, followed by the tool's own message. */
+function backup_rmm_postgres_reason(int $rc, string $stderr): string
+{
+    $tail = trim(preg_replace('/\s+/', ' ', $stderr) ?? '');
+    $why = 'pg_dump of the RMM store failed (exit ' . $rc . ')';
+    if (str_contains($tail, 'not found on PATH')) {
+        $why = 'pg_dump is not installed on this server (install the PostgreSQL client package)';
+    } elseif (str_contains($tail, 'server version mismatch')) {
+        $why = 'the installed pg_dump is older than the PostgreSQL server (install the client package of the server\'s major version)';
+    }
+
+    return $why . ($tail !== '' ? ': ' . substr($tail, 0, 200) : '');
 }
 
 /**

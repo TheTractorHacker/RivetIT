@@ -37,7 +37,10 @@ if (!function_exists('secIsWrapped')) {
      */
     function secWrapIfPlain(string $value): string
     {
-        if ($value === '' || secIsWrapped($value)) {
+        // typed text that only looks sealed with v3 (no key of that id) is a value like any other
+        $kid = str_starts_with($value, 'v3:') ? \RivetCore\Crypto\Envelope::kidOf($value) : null;
+        $lookalike = str_starts_with($value, 'v3:') && ($kid === null || !\ITFlow\Crypto\KeyStore::load()->ring->has($kid));
+        if ($value === '' || (secIsWrapped($value) && !$lookalike)) {
             return $value;
         }
 

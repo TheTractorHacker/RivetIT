@@ -1019,6 +1019,9 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         // never finish. There the extension block list (server-executable types), the path / size / symlink checks and the uploads/
         // placeholder rules are the control; the CLI path (deploy/lib/safe_zip_extract.php) works the same way.
         $contentScan = $options['content_scan'] ?? true;
+        // 'skip_runnable' => true (the restore): files that could run and unknown guard files do not fail the archive, they are left out of the
+        // staging directory and reported (deploy/lib/upload_guard.php).
+        $skipRunnable = !empty($options['skip_runnable']);
 
         // IT-RT11: the staging is a second unbounded write: an entry cap, the shared counted budget (SetupDiskBudget: real bytes, free-space floor, reserved
         // across concurrent requests) and the scratch files under the caller's own temp dir (so its shutdown cleanup covers them after a fatal or a kill)
@@ -1143,7 +1146,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             // Extension/double-extension checks
-            if (hasDangerousExtension($name, $blockedExts)) {
+            if (!$skipRunnable && hasDangerousExtension($name, $blockedExts)) {
                 fclose($stream);
                 $issues[] = ['path' => $name, 'reason' => 'Dangerous or disallowed file extension'];
                 continue;
@@ -1241,7 +1244,307 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
         }
 
-        return ['ok' => true];
+        if (!$skipRunnable) {
+            return ['ok' => true];
+        }
+        try {
+            $quarantine = (string) ($options['quarantine'] ?? setupQuarantineDir());
+
+            return ['ok' => true, 'quarantine' => $quarantine] + rivetUploadSanitize($rootReal, $quarantine, !empty($options['browser_rules']));
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => $e->getMessage()]]];
+        }
+    }
+}
+
+// ------------------------------
+// Restore helpers: definers, object check, uploads, backup passphrase
+// ------------------------------
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';
+require_once __DIR__ . '/../deploy/lib/upload_guard.php';
+
+if (!function_exists('setupPrepareDump')) {
+    /**
+     * Rewrites DEFINER account names in $sqlPath to CURRENT_USER (deploy/lib/sql_restore.php), so a backup from another server imports.
+     * Returns what the dump creates, for setupRestoreProblems(). Runs BEFORE the dump checker, which judges the bytes that will be imported.
+     */
+    function setupPrepareDump(string $sqlPath): array {
+        $in = fopen($sqlPath, 'rb');
+        $out = fopen($sqlPath . '.prepared', 'wb');
+        if (!$in || !$out) {
+            throw new RuntimeException('cannot open the database dump');
+        }
+        $inventory = rivetSqlPrepare($in, $out);
+        fclose($in);
+        if (!fclose($out) || !rename($sqlPath . '.prepared', $sqlPath)) {
+            throw new RuntimeException('could not write the database dump (disk full?)');
+        }
+
+        return $inventory;
+    }
+}
+
+if (!function_exists('setupRestoreProblems')) {
+    /** What the backup lists (the dump's CREATE statements and its table snapshot) and the restored database does not have. */
+    function setupRestoreProblems(object $mysqli, array $inventory, string $snapshotFile): array {
+        $actual = $mysqli->query(rivetSqlObjectsQuery())->fetch_all(MYSQLI_NUM);
+
+        return rivetSqlCheck($inventory, $actual, rivetSqlSnapshotObjects($snapshotFile));
+    }
+}
+
+if (!function_exists('setupQuarantineDir')) {
+    /**
+     * Where the wizard (running as the web user) puts files that do not go into uploads/: /var/lib/rivetit/restore-quarantine (made by
+     * deploy/install.sh, mode 0700, outside the web root), else the system temporary folder. Both are outside the web root, so no request
+     * reaches them; the temporary folder may be emptied at a restart, which the restore's message says.
+     */
+    function setupQuarantineDir(string $preferred = '/var/lib/rivetit/restore-quarantine'): string {
+        $name = gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(16));
+
+        // never a name someone else on the machine could have made first
+        return is_dir($preferred) && is_writable($preferred) ? "$preferred/$name" : sys_get_temp_dir() . "/rivetit-restore-quarantine-$name";
+    }
+}
+
+if (!function_exists('setupPublishQuarantine')) {
+    /** Moves the files set aside from the private staging folder to where they are kept. Only called once the restore has gone through. */
+    function setupPublishQuarantine(string $staged, string $final): void {
+        if (!is_dir($staged)) {
+            return;
+        }
+        $mask = umask(0077);
+        try {
+            $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS));
+            foreach ($walk as $file) {
+                $to = $final . substr($file->getPathname(), strlen($staged));
+                if (!(is_dir(dirname($to)) || mkdir(dirname($to), 0700, true)) || !copy($file->getPathname(), $to)) {
+                    throw new RuntimeException("cannot keep the set-aside files in $final");
+                }
+                chmod($to, 0600);
+            }
+        } finally {
+            umask($mask);
+        }
+    }
+}
+
+if (!function_exists('setupUploadsTargetProblem')) {
+    /** Why the staged files cannot be put into $uploadDir, or null. Called before anything is changed. */
+    function setupUploadsTargetProblem(string $uploadDir, string $stageDir, int $linkOwner = 0): ?string {
+        $uploadDir = rtrim($uploadDir, '/');
+        // A linked uploads folder: the same rule and words as rivetit_uploads_link_problem() in deploy/lib/common.sh.
+        if (is_link($uploadDir)) {
+            clearstatcache();
+            $me = fileowner($stageDir);   // the staging folder was just made by this process
+            $real = realpath($uploadDir);
+            $link = lstat($uploadDir);
+            if ($link['uid'] !== $linkOwner || $real === false || !is_dir($real) || fileowner($real) !== $me
+                || str_starts_with(realpath(dirname($uploadDir)) . '/', rtrim($real, '/') . '/')) {
+                return 'uploads is a link that cannot be used: the link must belong to root and lead to a folder of the web server account that does not hold the app. Look where it points first (readlink -f on the link); only if that is the folder you meant, run chown -h root:root on the link';
+            }
+        }
+        if (!is_dir($uploadDir)) {
+            return is_writable(dirname($uploadDir)) ? null : 'the uploads folder does not exist and cannot be created';
+        }
+        if (!is_writable($uploadDir)) {
+            return "the web server cannot write to $uploadDir";
+        }
+        $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST,
+            RecursiveIteratorIterator::CATCH_GET_CHILD);
+        foreach ($walk as $node) {
+            if ($node->isDir() && !$node->isLink() && (!$node->isWritable() || !$node->isReadable())) {
+                return 'the web server cannot write to ' . $node->getPathname();
+            }
+        }
+        $bytes = 0;
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)) as $node) {
+            $bytes += $node->getSize();
+        }
+        // Folders that stay (they hold a guard of the server's own) and folders the guard files are written into cannot become files.
+        $folders = [];
+        foreach (RIVET_UPLOAD_FOLDERS as $folder) {
+            $folders[$folder] = true;
+        }
+        foreach ($walk as $node) {
+            if ($node->isFile() && setupKeepUploadGuard($node->getPathname(), $uploadDir)) {
+                for ($dir = dirname($node->getPathname()); strlen($dir) > strlen($uploadDir); $dir = dirname($dir)) {
+                    $folders[substr($dir, strlen($uploadDir) + 1)] = true;
+                }
+            }
+        }
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)) as $node) {
+            $rel = substr($node->getPathname(), strlen(rtrim($stageDir, '/')) + 1);
+            if (!$node->isDir() && isset($folders[$rel])) {
+                return 'a file in the backup has the name of a folder the server keeps: uploads/' . rivetUploadPrintable($rel);
+            }
+        }
+        $free = @disk_free_space($uploadDir);
+
+        return $free !== false && $free < $bytes + 64 * 1024 * 1024 ? 'there is not enough free disk space for the uploaded files' : null;
+    }
+}
+
+if (!function_exists('setupPublishUploads')) {
+    /**
+     * Empties $uploadDir except the server's guard files and copies the staged files in. Guard files are written before anything is copied,
+     * and nothing goes into a private folder that does not hold its deny-all file. A failure does not stop the rest.
+     *
+     * @return list<string> what could not be put back (empty when everything is)
+     */
+    function setupPublishUploads(string $stageDir, string $uploadDir, array $guards, ?callable $copy = null): array {
+        $copy ??= static fn (string $from, string $to): bool => @copy($from, $to);
+        $uploadDir = rtrim($uploadDir, '/');
+        $stageDir = rtrim((string) realpath($stageDir), '/');
+        $failed = [];
+        $ownHtaccess = is_file("$uploadDir/.htaccess") && !is_link("$uploadDir/.htaccess") ? file_get_contents("$uploadDir/.htaccess") : false;
+        unset($guards['.htaccess']);   // uploads/.htaccess is never taken from a backup
+        if ($ownHtaccess !== false) {
+            $guards['.htaccess'] = $ownHtaccess;   // the server's own stays untouched; the shipped one never takes its place
+        }
+        $writeGuards = static function () use ($uploadDir, $guards, &$failed): void {
+            try {
+                rivetUploadWriteGuards($uploadDir, $guards);
+            } catch (Throwable $e) {
+                error_log('RivetIT setup restore: ' . $e->getMessage());
+                $failed['guard files (' . rivetUploadPrintable($e->getMessage()) . ')'] = true;
+            }
+        };
+        $denied = static function (string $dir): bool {
+            $file = "$dir/.htaccess";
+            if (!is_file($file) || !str_contains((string) file_get_contents($file), 'Require all denied')) {
+                @file_put_contents($file, RIVET_UPLOAD_PRIVATE_HTACCESS);
+            }
+            clearstatcache();
+
+            return is_file($file) && str_contains((string) file_get_contents($file), 'Require all denied');
+        };
+
+        if (!is_dir($uploadDir)) {
+            @mkdir($uploadDir, 0750, true);
+        } else {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+                if ($item->isDir() && !$item->isLink()) {
+                    @rmdir($item->getPathname());
+                } elseif (!setupKeepUploadGuard($item->getPathname(), $uploadDir)) {
+                    @unlink($item->getPathname());
+                }
+            }
+        }
+        if (is_dir($uploadDir)) {
+            $writeGuards();
+        }
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $node) {
+            if ($node->isLink()) continue;
+            $rel = substr($node->getPathname(), strlen($stageDir) + 1);
+            $dest = "$uploadDir/$rel";
+            $private = preg_match(RIVET_UPLOAD_PRIVATE, $node->isDir() ? "$rel/" : $rel) === 1;
+            if ($node->isDir()) {
+                if ((is_dir($dest) || @mkdir($dest, 0750, true)) && $private) $denied($dest);
+                continue;
+            }
+            if ((!is_dir(dirname($dest)) && !@mkdir(dirname($dest), 0750, true)) || ($private && !$denied(dirname($dest)))) {
+                $failed["uploads/$rel"] = true;
+                continue;
+            }
+            if (!$copy($node->getPathname(), $dest)) {
+                @unlink($dest);   // no half-written file stays
+                $failed["uploads/$rel"] = true;
+                continue;
+            }
+            @chmod($dest, 0640);
+        }
+        if (is_dir($uploadDir)) {
+            $writeGuards();
+        }
+
+        return array_map(static fn ($path): string => rivetUploadPrintable((string) $path), array_keys($failed));
+    }
+}
+
+if (!function_exists('setupFinishRestoreHtml')) {
+    /**
+     * How to put the files back after a restore that could not copy them all. The command names the root-owned copy of deploy/ only: nothing in
+     * this web folder is to be run as root. Without that copy the page points to the documentation.
+     */
+    function setupFinishRestoreHtml(string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string {
+        $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $intro = '<p>To finish, fix the cause (for example free disk space), copy the same backup zip to the server';
+        $again = ' It restores the database and the files again from that zip, so do it before anyone starts working.';
+        if (is_file("$copy/restore_admin_zip.sh")) {
+            $html = $intro . ' and run this there, in a root shell.' . $again . '</p><pre>'
+                . $h("$copy/restore_admin_zip.sh --app-dir=" . escapeshellarg($appDir) . ' --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore')
+                . '</pre>';
+        } else {
+            $html = $intro . ' and follow "Finishing a restore without the root-owned tools" in deploy/README.md of the RivetIT repository on GitHub: '
+                . 'it downloads the tools into a root-only folder. Do not run scripts from this web folder as root.' . $again . '</p>';
+        }
+
+        return $html . '<p>/root/backup.pass is a file holding the backup passphrase, readable by root only (chmod 600). Delete it afterwards: <code>rm /root/backup.pass</code></p>';
+    }
+}
+
+if (!function_exists('setupKeepUploadGuard')) {
+    /** A guard file of the server's own, which a restore keeps: uploads/.htaccess, and every index.php that holds only a known guard. */
+    function setupKeepUploadGuard(string $path, string $uploadDir): bool {
+        if ($path === "$uploadDir/.htaccess") {
+            return true;
+        }
+
+        return basename($path) === 'index.php' && is_file($path) && !is_link($path) && filesize($path) < 100
+            && in_array((string) file_get_contents($path), RIVET_UPLOAD_INDEX_GUARDS, true);
+    }
+}
+
+if (!function_exists('setupQuarantineReport')) {
+    /** The sentence about files left out of uploads/: where they are and, where the database says so, which record each belongs to. */
+    function setupQuarantineReport(object $mysqli, array $skipped, string $quarantine): string {
+        if (!$skipped) {
+            return '';
+        }
+        $records = [];
+        try {
+            $columns = $mysqli->query(rivetUploadColumnsQuery())->fetch_all(MYSQLI_NUM);
+            if (($sql = rivetUploadRecordsQuery($quarantine, $columns)) !== '') {
+                foreach ($mysqli->query($sql)->fetch_all(MYSQLI_NUM) as [$name, $record]) {
+                    $records[rivetUploadPrintable($name)][] = $record;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Restore: could not look up the records of quarantined files: ' . $e->getMessage());
+        }
+        $lines = [];
+        foreach ($skipped as $name => $reason) {
+            $line = "$name ($reason" . (isset($records[basename($name)]) ? ', record ' . implode(', ', $records[basename($name)]) : '') . ')';
+            error_log("Restore: not put into uploads/: $line; quarantine folder $quarantine");
+            $lines[] = $line;
+        }
+        $temporary = str_starts_with($quarantine, sys_get_temp_dir() . '/') ? ' This is a temporary folder: copy what you need before the server restarts.' : '';
+
+        return ' Not put back into uploads (' . count($lines) . '), kept in ' . $quarantine . ': ' . implode(', ', array_slice($lines, 0, 20))
+            . (count($lines) > 20 ? ', ... (the full list is in the error log)' : '') . '.' . $temporary;
+    }
+}
+
+if (!function_exists('setupManifestOpens')) {
+    /** Does the backup passphrase open backup-manifest.json.enc? Asked before anything is changed. */
+    function setupManifestOpens(string $enc, string $passphrase): bool {
+        if ($passphrase === '') {
+            return false;
+        }
+        $passFile = tempnam(sys_get_temp_dir(), 'restman_pass_');
+        $plain = tempnam(sys_get_temp_dir(), 'restman_dec_');
+        @chmod($passFile, 0600);
+        @chmod($plain, 0600);
+        file_put_contents($passFile, $passphrase);
+        exec(sprintf('openssl enc -d -aes-256-cbc -pbkdf2 -salt -in %s -out %s -pass file:%s 2>&1',
+            escapeshellarg($enc), escapeshellarg($plain), escapeshellarg($passFile)), $out, $exitCode);
+        clearstatcache();
+        $opens = $exitCode === 0 && is_array(json_decode((string) file_get_contents($plain), true));
+        @unlink($passFile);
+        @unlink($plain);
+
+        return $opens;
     }
 }
 
@@ -1283,6 +1586,7 @@ if (!function_exists('applyManifestSettingsEncKey')) {
         // An encrypted manifest always wins: a plaintext one sitting next to it can only be a tampering attempt (or a stale
         // leftover), so it is never read. (IT-WEB-4)
         if (is_file($enc)) {
+            $wrongPassphrase = "This backup's manifest (backup-manifest.json.enc) could not be decrypted with the passphrase entered - it's either wrong, or the file is corrupt. Settings-encryption-key recovery was skipped; SMTP/IMAP passwords, RMM/webhook secrets and the credential vault may not decrypt correctly.";
             if ($passphrase === null || $passphrase === '') {
                 return ['status' => 'passphrase_needed', 'message' => "This backup's manifest is encrypted (a backup passphrase was set in Admin > Backup when it was taken) - enter that passphrase to recover its settings-encryption key, or SMTP/IMAP passwords, RMM/webhook secrets and the credential vault will not decrypt after this restore."];
             }
@@ -1301,7 +1605,7 @@ if (!function_exists('applyManifestSettingsEncKey')) {
             @unlink($passFile);
             if ($exitCode !== 0 || !is_file($decryptedTmp) || filesize($decryptedTmp) === 0) {
                 @unlink($decryptedTmp);
-                return ['status' => 'decrypt_failed', 'message' => "This backup's manifest (backup-manifest.json.enc) could not be decrypted with the passphrase entered - it's either wrong, or the file is corrupt. Settings-encryption-key recovery was skipped; SMTP/IMAP passwords, RMM/webhook secrets and the credential vault may not decrypt correctly."];
+                return ['status' => 'decrypt_failed', 'message' => $wrongPassphrase];
             }
             $manifestFile = $decryptedTmp;
         } elseif (is_file($plain)) {
@@ -1312,6 +1616,10 @@ if (!function_exists('applyManifestSettingsEncKey')) {
 
         $data = json_decode((string) file_get_contents($manifestFile), true);
         if ($decryptedTmp !== null) { @unlink($decryptedTmp); }
+        // The encryption carries no check value: about one wrong passphrase in 256 "decrypts" to garbage without openssl noticing.
+        if ($decryptedTmp !== null && !is_array($data)) {
+            return ['status' => 'decrypt_failed', 'message' => $wrongPassphrase];
+        }
 
         $key = is_array($data) ? (string) ($data['settings_enc_key'] ?? '') : '';
         // A plaintext manifest never carries a key since 26.10.30, so a key in one is forged: ignore it and use only the key the

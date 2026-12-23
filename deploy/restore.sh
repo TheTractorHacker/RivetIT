@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT — restore an encrypted deploy/backup.sh archive.
 #
@@ -63,6 +83,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
+# shellcheck source=./lib/restore_guard.sh
+source "${SCRIPT_DIR}/lib/restore_guard.sh"
 
 LOG_FILE="/var/log/itflow-restore.log"
 
@@ -74,6 +97,7 @@ CONFIRM_RESTORE=0; ALLOW_UNAUTH=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
 STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
+CONFIRM_DATABASE=""
 
 # Populated later by read_app_config() / decrypt_and_extract() / read_manifest().
 DB_HOST=""
@@ -92,7 +116,7 @@ print_help() {
 RivetIT — restore an encrypted deploy/backup.sh archive
 
 Usage:
-  sudo deploy/restore.sh --app-dir=<path> --backup=<path> \
+  sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=<path> --backup=<path> \
       --passphrase-file=<path> --confirm-restore [options]
 
 Required:
@@ -128,6 +152,8 @@ Options:
                               by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
                               but fails in the server is refused before anything is dropped.
   --unattended                 Cron-friendly: log file only, no terminal echo.
+  --confirm-database=<name>   Needed when the target database holds data and is not marked as this
+                              installation's own (without it you are asked to type the name).
   --help                       Show this help and exit.
 
 Steps performed, in order: pre-restore safety backup (or confirmed skip) ->
@@ -159,6 +185,7 @@ parse_args() {
             --allow-unauthenticated)   ALLOW_UNAUTH=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
+            --confirm-database=*)     CONFIRM_DATABASE="${arg#*=}" ;;
             --unattended)               UNATTENDED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
@@ -258,13 +285,14 @@ decrypt_and_extract() {
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
+    rivetit_check_archive "${combined}"
     info "Extracting archive..."
     if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}" --no-same-owner; then
         die "tar extraction failed. ${BACKUP_FILE} may be corrupt, or --passphrase-file decrypted it into garbage (wrong passphrase can produce a file that 'looks' decrypted but isn't valid gzip)."
     fi
 
     local -a sql_matches
-    mapfile -t sql_matches < <(find "${EXTRACT_DIR}" -maxdepth 1 -name '*.sql')
+    mapfile -t sql_matches < <(find "${EXTRACT_DIR}" -maxdepth 1 -type f -name '*.sql')
     if [[ "${#sql_matches[@]}" -eq 0 ]]; then
         die "No .sql file found inside ${BACKUP_FILE} after extraction — this doesn't look like a deploy/backup.sh archive."
     fi
@@ -290,6 +318,7 @@ read_manifest() {
 
 # restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
 RESTORE_DEFAULTS_FILE=""
+OBJECT_PROBLEMS=""
 restore_defaults_file() {
     [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
     RESTORE_DEFAULTS_FILE="$(mktemp)"
@@ -300,6 +329,7 @@ restore_defaults_file() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 }
 
@@ -307,6 +337,7 @@ EOF
 # is taken, so a refused dump no longer costs a full backup on a nearly full disk. Nothing in the target is touched.
 preflight_database() {
     restore_defaults_file
+    local RIVETIT_PREFLIGHT_REQUIRED_PRIVS="CREATE VIEW,SHOW VIEW"
     sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
 }
 
@@ -322,7 +353,14 @@ import_database() {
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored — restore the safety backup taken at the start of this run (via this same script, or by hand) before running the app."
         fi
     fi
-    success "Database import complete."
+    # Reported now, fatal at the end of the run: uploads/ and the settings key are still worth restoring.
+    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${RIVETIT_WORK_DIR}" "${EXTRACT_DIR}/table-snapshot.json")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
+    if [[ -n "${OBJECT_PROBLEMS}" ]]; then
+        error "After the import '${DB_NAME}' does not match the backup: ${OBJECT_PROBLEMS}"
+    else
+        success "Database import complete."
+    fi
+    rivetit_report_quarantine_records "${defaults_file}" "${DB_NAME}"
 }
 
 restore_uploads() {
@@ -334,6 +372,7 @@ restore_uploads() {
 
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads/ (rsync --delete — anything added since the backup that isn't in it will be removed)."
     rivetit_sync_uploads "${src_uploads}" "${APP_DIR}"
+    rivetit_write_upload_guards "${APP_DIR}" "${RIVETIT_WORK_DIR}"
 }
 
 # restore_postgres(): RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8.3. Only when THIS archive's manifest
@@ -352,27 +391,7 @@ restore_postgres() {
     local dump_file="${EXTRACT_DIR}/${member}"
     [[ -f "${dump_file}" ]] || die "The manifest names a PostgreSQL dump member (${member}) but it is not inside the archive. The restore stopped before touching PostgreSQL; the control database has already been imported."
 
-    announce "This backup includes an RMM PostgreSQL dump (${member}). Restoring it into the RMM PostgreSQL store."
-    local env_lines
-    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
-        die "Could not read the RMM PostgreSQL connection from the restored control database (pg_dump_env.php failed); see its stderr above. The control database was restored; PostgreSQL was not."
-    fi
-    if [[ -z "${env_lines}" ]]; then
-        die "The manifest says this backup includes a PostgreSQL dump, but the restored control database's data store setting is not 'postgres'. Investigate before trusting this restore (the setting may have changed between the backup and this archive, or the restore target is wrong)."
-    fi
-    # Root runs the root-owned copy of the restore script with values from the web user's helper, validated (no eval, no path from the app).
-    local pgscript
-    pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
-    info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
-    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" "${pgscript}" < "${dump_file}" )
-    local rc=$?
-    [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and re-run restore.sh, or restore PostgreSQL by hand from ${dump_file}."
-    success "RMM PostgreSQL store restored."
-
-    info "Reconciling the control database against the restored PostgreSQL store (read-only)..."
-    if ! as_app_user "${APP_DIR}" php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
-        warn "rmm-store-verify.php reported findings (see above) or could not run - review them before trusting the RMM history (orphan rows, ledger drift and a hot store older/newer than the control database are all explained in docs/rmm/POSTGRES.md section 8.6). This does NOT fail the restore: both databases are already restored."
-    fi
+    rivetit_restore_postgres "${dump_file}"
 }
 
 main() {
@@ -384,6 +403,10 @@ main() {
     info "=== RivetIT restore starting: ${BACKUP_FILE} -> ${APP_DIR} ==="
 
     read_app_config "${APP_DIR}"
+    rivetit_refuse_system_database "${DB_NAME}"
+    info "Database that will be replaced: '${DB_NAME}' on host '${DB_HOST}'."
+    restore_defaults_file
+    restore_require_own_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${CONFIRM_DATABASE}" "${UNATTENDED}" "${APP_DIR}"
     # The key file backup.sh writes next to the archive is used automatically unless one was named.
     if [[ -z "${SETTINGS_KEY_FILE}" && -L "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
         warn "Ignoring ${BACKUP_FILE%.tar.gz.enc}.settings-key: it is a symlink (the backup directory is writable by the web user). Pass the real file with --settings-key-file."
@@ -393,10 +416,25 @@ main() {
     fi
     decrypt_and_extract
     read_manifest
+    # Every check comes before the first change.
+    if grep -qs '"rmm_postgres_member"' "${EXTRACT_DIR}/backup-manifest.json" || compgen -G "${EXTRACT_DIR}/rmm-postgres*.dump" >/dev/null; then
+        rivetit_require_postgres_restore
+    fi
+    rivetit_work_dir
+    rivetit_prepare_dump "${SQL_FILE}" "${RIVETIT_WORK_DIR}"
+    SQL_FILE="${RIVETIT_WORK_DIR}/restore.prepared"
+    if [[ -e "${EXTRACT_DIR}/uploads" || -L "${EXTRACT_DIR}/uploads" ]]; then
+        rivetit_prepare_uploads "${EXTRACT_DIR}/uploads" "${RIVETIT_WORK_DIR}"
+        rivetit_prepare_upload_tool "${APP_DIR}"
+    fi
     preflight_database
+    rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
+    rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
-    restore_uploads
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
+    # the keys first: a copy of the uploads that fails must not leave the database without them
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then
         install_key_file "${KEY_FILE_RESTORE}" "${KEY_FILE_DEST}"
@@ -404,6 +442,13 @@ main() {
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
     restore_postgres
+    # last: the database, the keys and everything else are in place whatever happens to the files
+    restore_uploads
+
+    rivetit_report_skipped_uploads
+    rivetit_report_kept_htaccess "${APP_DIR}"
+    [[ -z "${OBJECT_PROBLEMS}" ]] \
+        || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME}"

@@ -125,25 +125,20 @@ function metricsCronDevices(mysqli $mysqli, int $integration_id): array
 }
 
 /**
- * The high-water mark to pass to collect(), as UTC.
+ * What to ask the provider for, as [devices, since (UTC or null)] pairs.
  *
- * It is the OLDEST last_sample_at across the integration's devices, because collect() takes one cursor for the
- * whole batch and a cursor that is too new would permanently starve the device that is furthest behind. If any
- * device has never produced a sample, null is returned so the provider reaches back for whatever history it can
- * - that is the expensive first run, and it happens once per device.
+ * collect() takes one cursor for a batch. Devices with history share the OLDEST of theirs, so none of them is starved; devices that never produced
+ * a sample are asked for on their own, with null (all the history there is). One new device must not make everybody's history come again.
+ *
+ * @return list<array{0:list<array<string,mixed>>,1:?DateTimeImmutable}>
  */
-function metricsCronSince(mysqli $mysqli, int $integration_id, array $devices): ?DateTimeImmutable
+function metricsCronBatches(mysqli $mysqli, int $integration_id, array $devices): array
 {
     if (!$devices) {
-        return null;
+        return [];
     }
 
-    $asset_ids = [];
-    foreach ($devices as $device) {
-        $asset_ids[] = intval($device['asset_id']);
-    }
-    $in_list = implode(',', $asset_ids);
-
+    $in_list = implode(',', array_map(static fn (array $d): int => intval($d['asset_id']), $devices));
     $result = mysqli_query(
         $mysqli,
         "SELECT asset_id, last_sample_at
@@ -152,31 +147,32 @@ function metricsCronSince(mysqli $mysqli, int $integration_id, array $devices): 
             AND asset_id IN ($in_list)
             AND last_sample_at IS NOT NULL"
     );
-
     if ($result === false) {
-        return null;
+        return [[$devices, null]];
     }
 
-    $known  = 0;
-    $oldest = null;
+    $last = [];
     while ($row = mysqli_fetch_assoc($result)) {
-        $known++;
-        $value = (string) $row['last_sample_at'];
-        if ($oldest === null || $value < $oldest) {
-            $oldest = $value;
+        $last[intval($row['asset_id'])] = (string) $row['last_sample_at'];
+    }
+    $known = array_values(array_filter($devices, static fn (array $d): bool => isset($last[intval($d['asset_id'])])));
+    $new = array_values(array_filter($devices, static fn (array $d): bool => !isset($last[intval($d['asset_id'])])));
+
+    $batches = [];
+    if ($known) {
+        $oldest = min(array_map(static fn (array $d): string => $last[intval($d['asset_id'])], $known));
+        try {
+            // last_sample_at is UTC, like sampled_at. Pin the zone so the process timezone cannot shift it.
+            $batches[] = [$known, new DateTimeImmutable($oldest, new DateTimeZone('UTC'))];
+        } catch (Exception $e) {
+            $batches[] = [$known, null];
         }
     }
-
-    if ($oldest === null || $known < count($asset_ids)) {
-        return null; // at least one device has no history yet
+    if ($new) {
+        $batches[] = [$new, null];
     }
 
-    try {
-        // last_sample_at is UTC, like sampled_at. Pin the zone so the process timezone cannot shift it.
-        return new DateTimeImmutable($oldest, new DateTimeZone('UTC'));
-    } catch (Exception $e) {
-        return null;
-    }
+    return $batches;
 }
 
 /** =======================================================================
@@ -234,7 +230,9 @@ $config_metrics_interval      = intval($settings_row['config_metrics_collect_int
 $config_enable_cron           = intval($settings_row['config_enable_cron'] ?? 0);
 
 if ($config_enable_device_metrics !== 1) {
-    exit("Metrics: device metrics are not enabled in admin settings -- Quitting..\n");
+    // Off stops collecting from other RMMs. Endpoint agents keep writing samples, so summarizing and cleaning up still run.
+    metricsCronOut('Note: device metric collection is off in admin settings; only roll-ups and retention run.');
+    $do_collect = false;
 }
 
 // Deliberately NOT a hard gate: this script is scheduled independently of the cron.php monolith, so metrics
@@ -337,112 +335,73 @@ if ($do_collect) {
                 continue;
             }
 
-            $since    = metricsCronSince($mysqli, $intg_id, $devices);
             $started  = microtime(true);
-            $samples  = [];
-            $failed   = false;
+            $provider_errors = [];
+            $totals = ['samples' => 0, 'inserted' => 0, 'duplicate' => 0, 'rejected' => 0];
+            $ingest_errors = [];
+            $held_back = 0;
 
-            try {
-                $samples = $provider->collect($devices, $since);
-            } catch (Throwable $e) {
-                $failed = true;
-                $message = 'collect() threw: ' . $e->getMessage();
-                metricsCronOut("[$intg_name] Metrics FAILED ($intg_type) — " . $message);
-                logApp("Cron-Metrics", "error", "Device metrics collection failed for '$intg_name': " . $e->getMessage());
-                $exit_code = 1;
-
-                // A thrown collect() means no device in this integration produced anything, so every one of
-                // them gets the failure recorded. A per-device error inside a successful collect() is reported
-                // through errors() instead and does not come through here.
-                if (!$flag_dry_run) {
-                    foreach ($devices as $device) {
-                        $ingest->recordFailure(intval($device['asset_id']), $intg_id, $message);
+            // One device at a time: fetched, stored, forgotten. A first import is 30 days of points for every device, and one failing
+            // device leaves the others alone.
+            foreach (metricsCronBatches($mysqli, $intg_id, $devices) as [$batch, $since]) {
+                foreach ($batch as $device) {
+                    @touch($metrics_lock_path);   // still at work: the lock must not look stale to the next run
+                    try {
+                        $samples = $provider->collect([$device], $since);
+                    } catch (Throwable $e) {
+                        $provider_errors[] = 'collect() threw for asset ' . intval($device['asset_id']) . ': ' . $e->getMessage();
+                        $exit_code = 1;
+                        if (!$flag_dry_run) {
+                            $ingest->recordFailure(intval($device['asset_id']), $intg_id, 'collect() threw: ' . $e->getMessage());
+                        }
+                        continue;
                     }
-                }
-            }
+                    // errors() and deviceErrors() are those of the last collect()
+                    $provider_errors = array_merge($provider_errors, $provider->errors());
+                    $totals['samples'] += count($samples);
 
-            $provider_errors = $provider->errors();
-
-            // Per-device failures. A device the vendor could not reach produces no samples, so
-            // ingest() never records a success for it, and collect() did not throw, so the
-            // recordFailure() branch above never fires either - without this, its collection-state
-            // row keeps a stale last_collected_at and a NULL last_error, and the Performance tab
-            // says "no samples recorded yet" when the truthful answer is in $provider_errors.
-            //
-            // A device is only marked failed when it produced NOTHING. A partial error alongside
-            // real samples is a warning in the log, not a collection failure - recording it would
-            // increment consecutive_failures on a device that is in fact still reporting.
-            if (!$failed && !$flag_dry_run) {
-                $assets_with_samples = [];
-                foreach ($samples as $sample) {
-                    if ($sample instanceof MetricSample) {
-                        $assets_with_samples[$sample->assetId()] = true;
+                    // A device is only marked failed when it produced NOTHING: its collection-state row would otherwise keep a stale
+                    // time and no error, and the Performance tab could not say why there is nothing.
+                    if (!$samples) {
+                        foreach ($provider->deviceErrors() as $failed_asset_id => $failed_message) {
+                            if ((int) $failed_asset_id > 0 && !$flag_dry_run) {
+                                $ingest->recordFailure((int) $failed_asset_id, $intg_id, $failed_message);
+                            }
+                        }
+                        continue;
                     }
-                }
-                foreach ($provider->deviceErrors() as $failed_asset_id => $failed_message) {
-                    $failed_asset_id = (int) $failed_asset_id;
-                    if ($failed_asset_id > 0 && !isset($assets_with_samples[$failed_asset_id])) {
-                        $ingest->recordFailure($failed_asset_id, $intg_id, $failed_message);
+                    if ($flag_dry_run) {
+                        continue;
                     }
-                }
-            }
 
-            if (!$failed) {
-                $ingest_result = [
-                    'inserted'  => 0,
-                    'rejected'  => 0,
-                    'duplicate' => 0,
-                    'errors'    => [],
-                ];
-
-                if ($samples && !$flag_dry_run) {
                     $ingest_result = $ingest->ingest($samples, $intg_id);
-                }
+                    foreach (['inserted', 'duplicate', 'rejected'] as $k) {
+                        $totals[$k] += intval($ingest_result[$k] ?? 0);
+                    }
+                    $held_back += intval($ingest_result['reject_reasons']['cleanup_running'] ?? 0);
+                    $ingest_errors = array_merge($ingest_errors, $ingest_result['errors'] ?? []);
 
-                // Track the oldest sample seen so the rollup watermark can be rewound past a backfill.
-                foreach ($samples as $sample) {
-                    if ($sample instanceof MetricSample) {
-                        $sampled_at = $sample->sampledAtSql();
-                        if ($oldest_ingested_utc === null || $sampled_at < $oldest_ingested_utc) {
-                            $oldest_ingested_utc = $sampled_at;
+                    // Track the oldest sample seen so the rollup watermark can be rewound past a backfill.
+                    foreach ($samples as $sample) {
+                        if ($sample instanceof MetricSample) {
+                            $sampled_at = $sample->sampledAtSql();
+                            if ($oldest_ingested_utc === null || $sampled_at < $oldest_ingested_utc) {
+                                $oldest_ingested_utc = $sampled_at;
+                            }
                         }
                     }
                 }
+            }
 
-                $elapsed = number_format(microtime(true) - $started, 1);
-                metricsCronOut(sprintf(
-                    "[%s] Metrics (%s) — devices=%d%s samples=%d inserted=%d dup=%d rejected=%d errors=%d in %ss%s",
-                    $intg_name,
-                    $intg_type,
-                    count($devices),
-                    $unlinked > 0 ? " unlinked=$unlinked" : '',
-                    count($samples),
-                    intval($ingest_result['inserted'] ?? 0),
-                    intval($ingest_result['duplicate'] ?? 0),
-                    intval($ingest_result['rejected'] ?? 0),
-                    count($provider_errors),
-                    $elapsed,
-                    $dry_suffix
-                ));
-
-                logApp("Cron-Metrics", "info", sprintf(
-                    "Device metrics for '%s' (%s): %d devices, %d samples, %d inserted, %d duplicate, %d rejected, %d provider error(s)%s",
-                    $intg_name,
-                    $intg_type,
-                    count($devices),
-                    count($samples),
-                    intval($ingest_result['inserted'] ?? 0),
-                    intval($ingest_result['duplicate'] ?? 0),
-                    intval($ingest_result['rejected'] ?? 0),
-                    count($provider_errors),
-                    $flag_dry_run ? ' (dry run: nothing written)' : ''
-                ));
-
-                foreach (($ingest_result['errors'] ?? []) as $ingest_error) {
-                    metricsCronOut("[$intg_name] Ingest error — $ingest_error");
-                    logApp("Cron-Metrics", "error", "Device metrics ingest error for '$intg_name': $ingest_error");
-                    $exit_code = 1;
-                }
+            $summary = sprintf('%d devices, %d samples, %d inserted, %d duplicate, %d rejected, %d provider error(s)%s',
+                count($devices), $totals['samples'], $totals['inserted'], $totals['duplicate'], $totals['rejected'], count($provider_errors),
+                ($held_back > 0 ? ", $held_back held back while a cleanup runs (next run)" : '') . ($unlinked > 0 ? ", $unlinked without an agent id" : ''));
+            metricsCronOut(sprintf('[%s] Metrics (%s) — %s in %ss%s', $intg_name, $intg_type, $summary, number_format(microtime(true) - $started, 1), $dry_suffix));
+            logApp("Cron-Metrics", "info", sprintf("Device metrics for '%s' (%s): %s%s", $intg_name, $intg_type, $summary, $flag_dry_run ? ' (dry run: nothing written)' : ''));
+            foreach (array_unique($ingest_errors) as $ingest_error) {
+                metricsCronOut("[$intg_name] Ingest error — $ingest_error");
+                logApp("Cron-Metrics", "error", "Device metrics ingest error for '$intg_name': $ingest_error");
+                $exit_code = 1;
             }
 
             // Provider errors are per-device and expected to be survivable; log them all, print the first few

@@ -13,6 +13,26 @@
 #
 # See print_help() below for the full flag reference.
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
@@ -29,6 +49,8 @@ source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 # APP_REPO_URL in includes/branding.php); change both when the project moves.
 REPO_URL="https://github.com/TheTractorHacker/RivetIT.git"
 REPO_BRANCH="production"
+HAD_TOOLING=0; [[ ! -d /usr/local/lib/rivetit/deploy ]] || HAD_TOOLING=1   # before anything here installs the tools
+AUTO_TOOLING=1
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TEMPLATES_DIR="${SCRIPT_DIR}/templates"
 LOG_FILE="/var/log/itflow-install.log"
@@ -54,7 +76,7 @@ PHP_SOCK="/run/php/php${PHP_VERSION}-fpm.sock"
 # but installing it here means a fresh install gets full functionality by
 # default instead of a silent degrade nobody notices. All are near-universally preinstalled/packaged on Ubuntu, but are
 # listed explicitly so a minimal/container base image still works.
-REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron)
+REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron curl iproute2)
 
 # poppler-utils (pdfinfo/pdftoppm/pdftotext/pdftohtml) and util-linux (prlimit) are run by the Training PDF
 # lessons and the KB PDF import; without them every PDF upload fails with "not a readable PDF".
@@ -191,6 +213,8 @@ Deployment options:
                             serve a self-signed cert directly and leave real
                             TLS for you to configure later (e.g. no public
                             DNS yet). Implies --email is not required.
+  --no-auto-tooling          Do not keep the root-owned tools in step with the app automatically
+                             (they are then refreshed by hand, see deploy/README.md).
   --install-backup-timers    Also install systemd timers for the encrypted
                             backup (deploy/backup.sh, 02:30) and its restore
                             drill (deploy/restore_drill.sh, 03:30), creating
@@ -206,7 +230,7 @@ Deployment options:
                             Docker and gives ONE account (rivetit-build) docker group
                             membership, which is root-equivalent for that account.
                             Needs a working https site (not --skip-tls). Can be added
-                            later: sudo deploy/setup-build-host.sh
+                            later: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=<app>
   --no-build-host            Do not install it and do not ask. Without either flag an
                             interactive run asks [y/N]; an unattended run defaults to
                             no. Environment: RIVETIT_WITH_BUILD_HOST=1 or 0.
@@ -324,6 +348,7 @@ parse_args() {
             --skip-dependencies) SKIP_DEPENDENCIES=1 ;;
             --skip-tls)          SKIP_TLS=1 ;;
             --install-backup-timers) INSTALL_BACKUP_TIMERS=1 ;;
+            --no-auto-tooling) AUTO_TOOLING=0 ;;
             --with-build-host)   WITH_BUILD_HOST=1 ;;
             --no-build-host)     WITH_BUILD_HOST=0 ;;
             --non-interactive)   NON_INTERACTIVE=1 ;;
@@ -683,15 +708,9 @@ record_web_user() {
 setup_upload_dirs() {
     info "Ensuring uploads/ and backups/ directories exist..."
     local d
+    # Only the folders: set_file_permissions() adds the index.php placeholders once the tree belongs to the web user.
     for d in "${UPLOAD_SUBDIRS[@]}"; do
         mkdir -p "${APP_DIR}/uploads/${d}"
-        # Placeholder that denies directory listing — already tracked in
-        # git for every directory except uploads/contracts (see
-        # .gitignore), so only create it when actually missing.
-        # IT-RT19: created by the web user (runuser), never by root by name inside a tree the web user owns (a planted symlink would be followed).
-        if [[ ! -e "${APP_DIR}/uploads/${d}/index.php" && ! -L "${APP_DIR}/uploads/${d}/index.php" ]]; then
-            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
-        fi
     done
     mkdir -p "${APP_DIR}/backups"
 }
@@ -702,22 +721,23 @@ install_fix_config_perms() {
     local c="${APP_DIR}/config.php"
     [[ -f "${c}" && ! -L "${c}" ]] || return 0
     command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
-    ( cd / && runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
+    ( cd / && rivetit_unlocked runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
 }
 
 set_file_permissions() {
     info "Setting ownership (www-data:www-data) and permissions under ${APP_DIR}..."
     chown -R www-data:www-data "${APP_DIR}"
-    # IT-RT20: on a fresh install setup_upload_dirs runs BEFORE this chown (the dirs were still root-owned, so the placeholder could not be created): create it now, as the web user.
+    # IT-RT19/RT20: the listing-denying index.php placeholders (most are tracked in git; the installer does not copy uploads/) are created by the web
+    # user, never by root by name inside a tree the web user owns (a planted symlink would be followed).
     local _pd
     for _pd in "${UPLOAD_SUBDIRS[@]}"; do
         if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
-            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
+            ( cd / && rivetit_unlocked runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
         fi
     done
     # IT-RT20: as the web user from /: it owns the tree after the chown, so a link it plants is never followed by root.
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
-    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
+    ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
 
     # Re-widen exactly what the app needs to write to or execute directly.
     # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
@@ -725,8 +745,11 @@ set_file_permissions() {
     for _d in uploads backups; do
         if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
-        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
+        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
+    # Where a restore from the setup wizard (the web user) puts files that do not belong in uploads/: outside the web root, private to it.
+    [[ -d /var/lib/rivetit ]] || install -d -m 0755 /var/lib/rivetit
+    install -d -m 0700 -o www-data -g www-data /var/lib/rivetit/restore-quarantine
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
     # top of the 640 these files already have from the chmod above — a
@@ -734,16 +757,19 @@ set_file_permissions() {
     # practice here since "other" still can't read it to run it, but it's
     # unintended and easy to avoid).
     if [[ -f "${APP_DIR}/scripts/setup_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
     fi
     if [[ -f "${APP_DIR}/scripts/update_cli.php" ]]; then
-        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
+        ( cd / && rivetit_unlocked runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
     fi
     if [[ -d "${APP_DIR}/deploy" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+    fi
+    if [[ -d "${APP_DIR}/vendor/rivet/rivet-core/scripts" ]]; then
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/cron" ]]; then
-        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
+        ( cd / && rivetit_unlocked runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi
     success "Ownership and permissions set."
 }
@@ -761,6 +787,14 @@ provision_database() {
         info "config.php already exists in ${APP_DIR}; leaving the existing database/user/password as-is."
         return 0
     fi
+
+    # No config.php: a new install, or a re-run after one that failed before writing it. A user or database left by that run gets the new
+    # password and grants, but only when nothing else is using them.
+    local existing
+    existing="$(mysql -u root -N -e "SELECT (SELECT COUNT(*) FROM mysql.user WHERE user = '${DB_NAME}') + (SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '${DB_NAME}')")"
+    [[ "${existing}" == 0 ]] || db_account_reusable "${APP_DIR}" "${DB_NAME}"
+    # "_" is a wildcard in a grant's database name (ex_com would also cover exacom): escape it.
+    local db_grant="${DB_NAME//_/\\_}"
 
     info "Provisioning MariaDB database and user '${DB_NAME}'..."
 
@@ -785,6 +819,8 @@ EOF
     # — and because db.sql's own CREATE TABLE statements need them for this
     # initial import. Deliberately NOT granted: anything on *.*, and no
     # SUPER/FILE/PROCESS/GRANT OPTION. The user is bound to 'localhost' only.
+    # CREATE VIEW: RivetCore migration 0047 and the rpt_* views of DB 2.6.210/2.6.238; SHOW VIEW: backups dump the views and
+    # Administration > Reporting reads their definitions. No migration creates triggers, routines or events.
     mysql --defaults-extra-file="${defaults_file}" <<SQL || die "Database/user provisioning failed for '${DB_NAME}'."
 CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 CREATE USER IF NOT EXISTS '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
@@ -797,9 +833,13 @@ CREATE USER IF NOT EXISTS '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}
 -- diverge. ALTER USER unconditionally syncs it to what config.php is
 -- about to be written with, making this self-healing on retry.
 ALTER USER '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES ON \`${DB_NAME}\`.* TO '${DB_NAME}'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES, CREATE VIEW, SHOW VIEW ON \`${db_grant}\`.* TO '${DB_NAME}'@'localhost';
 FLUSH PRIVILEGES;
 SQL
+    # a wildcard grant an earlier installer made for this same user is replaced by the escaped one above
+    if [[ "${db_grant}" != "${DB_NAME}" ]] && mysql -u root -N -r -e "SHOW GRANTS FOR '${DB_NAME}'@'localhost'" | grep -qF "ON \`${DB_NAME}\`.*"; then
+        mysql -u root -e "REVOKE ALL PRIVILEGES ON \`${DB_NAME}\`.* FROM '${DB_NAME}'@'localhost'"
+    fi
 
     success "Database '${DB_NAME}' and user '${DB_NAME}'@'localhost' are ready."
 }
@@ -1277,6 +1317,18 @@ install_backup_timers() {
     info "Next: create /etc/itflow/offsite.conf for an off-site copy, and the drill_% database account for the restore drill (docs/RECOVERY_RUNBOOK.md)."
 }
 
+# The root-owned copy of the tools follows the app by itself (deploy/auto-refresh-tooling.sh): fetched from GitHub by root, never from the
+# web folder. Not fatal: without a network or on another branch the tools are refreshed by hand as before.
+enable_tooling_refresh() {
+    [[ "${AUTO_TOOLING}" -eq 1 ]] || { info "Automatic refresh of the root-owned tools: skipped (--no-auto-tooling)."; return 0; }
+    [[ "${REPO_BRANCH}" == "production" || "${REPO_BRANCH}" == "beta" ]] && [[ -d "${APP_DIR}/.git" ]] || return 0
+    # Only a first installation may take an older version without asking; a server that already had the tools is asked like --enable.
+    local -a accept=(); [[ "${HAD_TOOLING}" -eq 1 ]] || accept=(--accept-app-version)
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}" >/dev/null \
+        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable "${accept[@]}" --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
+        || warn "The automatic refresh of the root-owned tools is not on. Later: sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=${APP_DIR} --channel=${REPO_BRANCH}"
+}
+
 install_cron_manager_helper() {
     # Shared with deploy/install-cron-manager.sh (the narrow step for existing hosts): see deploy/lib/cron_manager.sh.
     rivetit_install_cron_manager "${DOMAIN}" "${APP_DIR}" "${SCRIPT_DIR}"
@@ -1316,7 +1368,7 @@ create_instance_keyfile() {
     chmod 711 "${parent}"
     work="${parent}/w"
     install -d -o www-data -m 0700 -- "${work}"
-    ( cd "${APP_DIR}" && sudo -u www-data php -r 'require $argv[1] . "/vendor/autoload.php"; $r = \ITFlow\Crypto\KeyAdmin::generate($argv[2], true, ""); echo "Key file made (kid " . $r["kid"] . ", fingerprint " . $r["fingerprint"] . ")\n";' "${APP_DIR}" "${work}/keys.json" ) \
+    ( cd "${APP_DIR}" && sudo -u www-data "${RIVETIT_UMASK[@]}" php -r 'require $argv[1] . "/vendor/autoload.php"; $r = \ITFlow\Crypto\KeyAdmin::generate($argv[2], true, ""); echo "Key file made (kid " . $r["kid"] . ", fingerprint " . $r["fingerprint"] . ")\n";' "${APP_DIR}" "${work}/keys.json" ) \
         || die "Could not generate the key ring for ${kf}."
     chown root:root "${work}"; chmod 700 "${work}"
     f="${work}/keys.json"
@@ -1390,7 +1442,7 @@ run_app_setup() {
     # log — disable tracing for exactly this one invocation, nothing else.
     set +x
     local setup_status=0
-    if ( cd "${APP_DIR}/scripts" && sudo -u www-data env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php "${setup_args[@]}" ); then
+    if ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php "${setup_args[@]}" ); then
         setup_status=0
     else
         setup_status=$?
@@ -1448,7 +1500,7 @@ run_app_restore() {
     # below) is always already known here, so there is no legitimate prompt
     # to wait on — only a risk of silently hanging on STDIN if that were
     # ever untrue in an unattended run.
-    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" php setup_cli.php \
+    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" env RIVETIT_DB_PASSWORD="${DB_PASSWORD}" ITFLOW_DB_PASSWORD="${DB_PASSWORD}" php setup_cli.php \
         --config-only --non-interactive --host=localhost --username="${DB_NAME}" --database="${DB_NAME}" --base-url="${DOMAIN}" ); then
         set -x
         die "scripts/setup_cli.php --config-only failed. See its output above."
@@ -1496,8 +1548,8 @@ run_db_migrations() {
     info "Bringing the database schema up to date (scripts/update_cli.php --update_db)..."
     local i out
     for (( i = 1; i <= 200; i++ )); do
-        if ! out="$( cd "${APP_DIR}/scripts" && sudo -u www-data php update_cli.php --update_db 2>&1 )"; then
-            warn "update_cli.php --update_db failed: ${out}"
+        if ! out="$( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" php update_cli.php --update_db 2>&1 )"; then
+            error "update_cli.php --update_db failed: ${out}"
             return 1
         fi
         if grep -q "already at the latest version" <<<"${out}"; then
@@ -1505,14 +1557,14 @@ run_db_migrations() {
             return 0
         fi
     done
-    warn "Database schema still not current after 200 update steps; run scripts/update_cli.php --update_db manually and check for errors."
+    error "Database schema still not current after 200 update steps."
     return 1
 }
 
 # apply_network_settings(): writes the proxy count / Cloudflare answers into the app's settings.
 apply_network_settings() {
     info "Recording network path: ${LOCAL_PROXIES} local reverse prox$([[ "${LOCAL_PROXIES}" -eq 1 ]] && echo y || echo ies), Cloudflare $([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)..."
-    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data php set_network_cli.php --proxies="${LOCAL_PROXIES}" --cloudflare="$([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)" ); then
+    if ! ( cd "${APP_DIR}/scripts" && sudo -u www-data "${RIVETIT_UMASK[@]}" php set_network_cli.php --proxies="${LOCAL_PROXIES}" --cloudflare="$([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)" ); then
         warn "Could not save the network path. Set it later in Admin > Security > Network path."
         return 0
     fi
@@ -1540,16 +1592,16 @@ maybe_install_build_host() {
         *) warn "RIVETIT_WITH_BUILD_HOST has the value '${WITH_BUILD_HOST}'; expected 1 or 0. Skipping the RMM Agent Builder."; WITH_BUILD_HOST=0 ;;
     esac
     if [[ "${WITH_BUILD_HOST}" -ne 1 ]]; then
-        info "Skipping the RMM Agent Builder (install it later with: sudo ${SCRIPT_DIR}/setup-build-host.sh)."
+        info "Skipping the RMM Agent Builder (install it later with: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR})."
         return 0
     fi
     if [[ "${SKIP_TLS}" -eq 1 ]]; then
-        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo ${SCRIPT_DIR}/setup-build-host.sh' once TLS works."
+        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR}' once TLS works."
         return 0
     fi
     info "Installing the RMM Agent Builder (deploy/setup-build-host.sh)..."
     if ! "${SCRIPT_DIR}/setup-build-host.sh" --yes "--app-dir=${APP_DIR}" "--site-url=https://${DOMAIN}"; then
-        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo ${SCRIPT_DIR}/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
+        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
     fi
 }
 
@@ -1700,6 +1752,7 @@ main() {
 
     install_cron_entry
     install_backup_timers
+    enable_tooling_refresh
     install_cron_manager_helper
     local fresh_app=0
     [[ -f "${APP_DIR}/config.php" ]] || fresh_app=1
@@ -1708,7 +1761,7 @@ main() {
     else
         run_app_setup
     fi
-    run_db_migrations || true
+    run_db_migrations || die "The database update did not finish (see the error above), so this install is NOT complete. Fix the cause, then run: cd ${APP_DIR}/scripts && sudo -u www-data php update_cli.php --update_db   (repeat until it reports the latest version)."
     if [[ "${fresh_app}" -eq 1 || "${NETWORK_EXPLICIT}" -eq 1 ]]; then
         apply_network_settings
     else
@@ -1716,6 +1769,9 @@ main() {
     fi
 
     maybe_install_build_host
+
+    # What people will actually open. Direct TLS and --skip-tls serve https on 443 (80 only redirects); --proxy-mode adds 8443 for the proxy.
+    verify_signin_page "${DOMAIN}" "$([[ "${PROXY_MODE}" -eq 1 ]] && echo 8443 || echo 443)" 80 443
 
     set +x
     print_summary

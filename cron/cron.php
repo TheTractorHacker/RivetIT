@@ -1584,6 +1584,20 @@ if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
  * ###############################################################################################################
  */
 
+// Device metric samples: summarize and remove the old ones. Endpoint agents write them whether or not metric collection is switched on, and
+// an install whose cron file predates metrics_collect.php would otherwise never clean up. Bounded so the rest of this run is not held up.
+try {
+    $metric_cleanup = \ITFlow\Metrics\MetricRetentionService::maintain($mysqli, 60);
+    if ($metric_cleanup['deleted_total'] > 0) {
+        logApp('Cron-Metrics', 'info', 'Device metrics retention: ' . (int) $metric_cleanup['raw']['deleted'] . ' raw sample(s) and ' . (int) $metric_cleanup['hour_rollups']['deleted'] . ' hour rollup(s) deleted');
+    }
+    foreach ($metric_cleanup['errors'] as $metric_error) {
+        logApp('Cron-Metrics', 'error', 'Device metrics retention error: ' . $metric_error);
+    }
+} catch (\Throwable $e) {
+    cronSectionFailed('metric retention', $e);
+}
+
 // Upsert yesterday's + today's ticket-flow snapshot into ticket_metrics_daily.
 try {
     require_once dirname(__DIR__) . '/cron/metrics_rollup.php';

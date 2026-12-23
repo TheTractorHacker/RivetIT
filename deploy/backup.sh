@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT — single-instance encrypted backup.
 #
@@ -16,6 +36,16 @@ set -euo pipefail
 # daily systemd timer) or root's own crontab — see this script's own
 # argument parsing below for exactly what it needs. It is also called
 # directly by deploy/update.sh as the mandatory pre-update backup step.
+#
+# Exit codes (the systemd unit and cron treat any non-zero as a failed run):
+#   0  complete backup
+#   1  no usable backup was made
+#   3  archive made, the off-site copy failed
+#   4  archive made, no table snapshot
+#   5  archive made, but the restore tools would refuse its database dump
+#   6  archive made, the check of its database dump did not complete
+#   7  archive made, uploads/ is not in it (uploads/ is a link); deploy/update.sh goes on with a warning
+# When more than one applies: 5 or 6 first, then 3 or 4, then 7.
 #
 # Usage:
 #   backup.sh --app-dir=<path> --passphrase-file=<path> [options]
@@ -54,6 +84,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 LOG_FILE="/var/log/itflow-backup.log"
 
@@ -77,7 +108,7 @@ print_help() {
 RivetIT — single-instance encrypted backup
 
 Usage:
-  sudo deploy/backup.sh --app-dir=<path> --passphrase-file=<path> [options]
+  sudo /usr/local/lib/rivetit/deploy/backup.sh --app-dir=<path> --passphrase-file=<path> [options]
 
 Required:
   --app-dir=<path>           Webroot of the instance to back up (must
@@ -239,6 +270,8 @@ cleanup_old_backups() {
     while IFS= read -r -d '' f; do
         # a marker counts only as a plain file (never through a symlink)
         if [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]]; then continue; fi
+        # an archive without uploads/ is never the one that is kept in place of a complete one
+        if [[ -f "${f}.nouploads" && ! -L "${f}.nouploads" ]]; then continue; fi
         k="$(basename -- "${f}")"
         if [[ "${k}" == *-[0-9]*T[0-9]*Z.tar.gz.enc ]]; then k="${k%-[0-9]*T[0-9]*Z.tar.gz.enc}"; else k="-"; fi
         if [[ -z "${keep[${k}]:-}" || "${f}" -nt "${keep[${k}]}" ]]; then keep["${k}"]="${f}"; fi
@@ -272,6 +305,9 @@ cleanup_old_backups() {
     while IFS= read -r -d '' f; do
         if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
+    while IFS= read -r -d '' f; do
+        if [[ ! -e "${f%.nouploads}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.nouploads' -print0)
     # The settings-key files that belong to those archives age out with them.
     # (never the one that belongs to a kept archive: the key is what makes that archive's settings recoverable)
     while IFS= read -r -d '' f; do
@@ -338,11 +374,13 @@ do_backup() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 
-    if ! mysqldump --defaults-extra-file="${defaults_file}" \
+    # The rewrite turns DEFINER=`user`@`host` in view/trigger/routine headers into CURRENT_USER, so the dump imports under any account.
+    if ! mysqldump --defaults-file="${defaults_file}" \
         --single-transaction --quick --routines --triggers \
-        "${DB_NAME}" > "${sql_file}"; then
+        "${DB_NAME}" | php -d memory_limit=1G "${SCRIPT_DIR}/lib/sql_restore.php" rewrite > "${sql_file}"; then
         die "mysqldump failed for database '${DB_NAME}'. No encrypted backup was produced this run; the (600, root-only) partial dump will be shredded on exit."
     fi
     success "Database dump complete ($(du -h "${sql_file}" | awk '{print $1}'))."
@@ -352,7 +390,7 @@ EOF
     # the restore. Run it now; the verdict is a warning (the backup is still written: it is the only copy of the data), not a failure.
     if command_exists "${PHP_BIN:-php}" && [[ -f "${SCRIPT_DIR}/lib/sql_dump_filter.php" ]]; then
         local filter_ver filter_out filter_rc=0
-        filter_ver="$(mysql --defaults-extra-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        filter_ver="$(mysql --defaults-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
         # IT-RT13: with the restore's own context (schemas, DEFINER / privileges of the account, binary-log gate), not a bare run of the filter; when that helper cannot
         # get its context (the server is unreachable for it) it exits 71 / 72 and the bare run below is the fallback, so the check never gets weaker than before
         filter_out="$(rivetit_backup_dump_check "${defaults_file}" "${sql_file}" "${DB_NAME}" "${PHP_BIN:-php}")" || filter_rc=$?
@@ -432,14 +470,7 @@ EOF
 
     info "Bundling the database dump with ${APP_DIR}/uploads into ${combined}..."
     local -a tar_members=(-C "$(dirname "${sql_file}")" "$(basename "${sql_file}")" "$(basename "${manifest_file}")" "${snapshot_member[@]}" "${pg_member[@]}")
-    if [[ -d "${APP_DIR}/uploads" ]]; then
-        tar_members+=(-C "${APP_DIR}" uploads)
-    else
-        warn "${APP_DIR}/uploads does not exist; backing up the database only. (Every RivetIT install creates this directory — check --app-dir is correct.)"
-    fi
-    if ! tar -czf "${combined}" "${tar_members[@]}"; then
-        die "tar failed while bundling the backup archive. No encrypted backup was produced this run."
-    fi
+    backup_bundle "${combined}" "${APP_DIR}" "${tar_members[@]}"
     success "Archive bundled ($(du -h "${combined}" | awk '{print $1}'))."
 
     info "Encrypting archive..."
@@ -476,6 +507,11 @@ EOF
         ( rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" ) || warn "Could not publish the .unrestorable marker next to ${encrypted##*/} (something is in the way); the archive itself is fine."
     fi
 
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
+        printf 'uploads/ is not in this archive\n' > "${stage}/marker.nouploads"
+        ( rivetit_publish "${stage}/marker.nouploads" "${encrypted}.nouploads" ) || warn "Could not publish the .nouploads marker next to ${encrypted##*/}."
+    fi
+
     write_settings_key_file "${staged_key}"
     if [[ -f "${staged_key}" ]]; then
         rivetit_publish "${staged_key}" "${keyfile}"
@@ -487,11 +523,18 @@ EOF
     size_human="$(du -h "${encrypted}" | awk '{print $1}')"
 
     BACKUP_RESULT_FILE="${encrypted}"
-    success "Backup complete: ${encrypted} (${size_human}, ${duration}s)"
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
+        error "Backup written WITHOUT uploads/: ${encrypted} (${size_human}, ${duration}s). ${BACKUP_UPLOADS_ERROR}"
+    else
+        success "Backup complete: ${encrypted} (${size_human}, ${duration}s)"
+    fi
     log "BACKUP OK database=${DB_NAME} file=${encrypted} size=${size_human} duration=${duration}s"
 
     if [[ "${SKIP_RETENTION}" -eq 1 ]]; then
         info "Retention skipped (--no-retention)."
+    elif [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
+        # older archives may be the only ones that hold the files
+        warn "Retention skipped: this backup has no uploads/, so older backups are kept."
     else
         cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
     fi

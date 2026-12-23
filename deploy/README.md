@@ -218,9 +218,9 @@ side by side with the first. The shared `ufw`/`fail2ban` state and the shared ng
 ## harden.sh
 
 ```
-sudo deploy/harden.sh                    # box-wide hardening only
-sudo deploy/harden.sh --dry-run          # preview every action, change nothing
-sudo deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/harden.sh                    # box-wide hardening only
+sudo /usr/local/lib/rivetit/deploy/harden.sh --dry-run          # preview every action, change nothing
+sudo /usr/local/lib/rivetit/deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
     --ssl-cert /etc/ssl/certs/rivetit.example.com.crt \
     --ssl-cert-key /etc/ssl/private/rivetit.example.com.key
                                           # also (re)render that vhost hardened
@@ -262,7 +262,7 @@ you'll only actually pick up the two extra steps `install.sh` doesn't do itself:
 
 ```bash
 sudo deploy/install.sh --domain=rivetit.example.com ...
-sudo deploy/harden.sh
+sudo /usr/local/lib/rivetit/deploy/harden.sh
 ```
 
 `harden.sh` is also the right tool, entirely on its own, for a company that already has
@@ -276,6 +276,40 @@ Selective skips are available for every section (`--skip-php`, `--skip-mariadb`,
 see `--help` for the full list.
 
 ---
+
+## Uploads on another disk
+
+`uploads/` must be a real folder, not a link: `restore.sh` and `restore_admin_zip.sh` refuse a linked one, and `backup.sh` leaves its files out
+and reports the backup as failed. To keep the files on another disk, mount a folder of that disk at `uploads/` with a bind mount. As root, for an
+app in `/var/www/rivetit.example.com` and the new disk at `/mnt/data`:
+
+```bash
+app=/var/www/rivetit.example.com
+mkdir -p /mnt/data/rivetit-uploads
+cp -a "$app/uploads/." /mnt/data/rivetit-uploads/     # skip if the files are already there (uploads is a link to this folder)
+if [ -L "$app/uploads" ]; then rm "$app/uploads"; else mv "$app/uploads" /root/rivetit-uploads.old; fi   # not inside the web folder
+mkdir "$app/uploads"
+echo "/mnt/data/rivetit-uploads $app/uploads none bind 0 0" >> /etc/fstab
+mount "$app/uploads"
+chown -R www-data:www-data "$app/uploads"
+```
+
+Check that the files are there and the app opens them, then delete `/root/rivetit-uploads.old`.
+
+## When uploads cannot be replaced
+
+A restore removes what is in `uploads/` and copies the backup's files, as the web server account. It stops before anything changes when a
+**folder** inside `uploads/` belongs to another account, or something there is marked immutable or append-only. Put the whole folder aside
+and create a new one (as root; keep the old one outside the web folder):
+
+```bash
+app=/var/www/rivetit.example.com
+mv "$app/uploads" /root/rivetit-uploads.old
+install -d -o www-data -g www-data -m 770 "$app/uploads"
+```
+
+Run the restore again, then delete `/root/rivetit-uploads.old` once you have what you need from it. With a bind mount, move the folder on the
+other disk aside instead and create a new one in its place, then mount it again.
 
 ## backup.sh + systemd timer
 
@@ -357,6 +391,18 @@ a zip from that feature; from the command line, `restore_admin_zip.sh` (below) d
 required safety backup, `--admin-user`/`--passphrase-file` master-key recovery, and unattended/cron
 support the browser wizard doesn't have. Neither accepts a `deploy/backup.sh` archive — that's handled by
 `restore.sh` below instead.
+
+**Which database a restore may overwrite.** `restore.sh`, `restore_admin_zip.sh` and the setup wizard's restore check the database
+`config.php` names before they change anything: it must be empty or marked as this installation's own (setup, updates and restores record
+that mark as a database comment). Otherwise they ask you to type its name, or take `--confirm-database=<name>`. The server's own
+databases are never accepted. Setup writes only into an empty database. A server without database comments (MySQL) asks each time, and
+so does a database that also holds tables of something else (they are named; it is never marked).
+
+The mark is a safeguard against mistakes, not a security boundary: whoever holds the app's database account (the web user) can set it.
+
+The mark cannot tell a copy from the original: a copied server (same `config.php`, so the same installation id and database name) that
+still points at the original's database passes without a question. The restore prints the database name and host before it starts:
+check them. The RMM PostgreSQL database is not checked in this way.
 
 ## restore.sh
 
@@ -447,6 +493,18 @@ creates an instance from nothing, only restores data into one that already exist
 
 ## restore_admin_zip.sh
 
+Both restore scripts check the whole backup before anything changes: it may only hold the files a backup holds (no links or special
+files), the database may not be one of the server's own, and the upload guard files must be writable.
+
+Both restore scripts (and the setup wizard) prepare a backup before anything is changed: `DEFINER=` account names in view/trigger/routine/event
+headers are replaced by the restoring account (`lib/sql_restore.php`; row data is not changed), an app database account that lacks part of what
+`install.sh` grants on its own database (such as `CREATE VIEW`/`SHOW VIEW`) stops the restore with the `GRANT` command to run (nothing is
+granted by the restore itself), and after the import every object the backup lists is
+checked. From `uploads/` only documents are restored: files whose name could run and server-configuration files go to a quarantine folder next to the restore log (the wizard uses
+`/var/lib/rivetit/restore-quarantine`) and are listed; content is never judged, and the
+guard files are written by the tooling (`lib/upload_guard.php`). If the backup's manifest is encrypted and its passphrase is lost,
+`restore_admin_zip.sh` needs `--restore-without-settings-key` (with `--admin-user`): saved passwords and keys will not be readable.
+
 The counterpart to `restore.sh` above, for the *other* backup format this app produces: the
 `itflow_<timestamp>_<manual|auto>.zip` an admin gets from Settings → Backup's "Save to Server" /
 "Download Backup" (`admin/post/backup.php`), and what the daily cron auto-backup writes to
@@ -492,6 +550,22 @@ Full flag reference, exact steps performed and in what order, and what each mast
 and cannot guarantee: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
 `restore_admin_zip.sh` and `deploy/lib/admin_auth_check.php` themselves.
 
+### Finishing a restore without the root-owned tools
+
+If `/usr/local/lib/rivetit/deploy` does not exist, do not run scripts from the web folder as root. In a root shell, download the tools into a
+root-only folder, with the commit id you read on the release page on GitHub (not from this server), install the root-owned copy and restore from it:
+
+```bash
+d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git "$d" && git -C "$d" checkout -q <commit id from the release page>
+bash "$d"/deploy/install-trusted-tooling.sh --web-user=www-data --app-dir=/var/www/rivetit.example.com --repoint-units
+systemctl daemon-reload
+/usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
+    --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore
+rm /root/backup.pass
+```
+
+`/root/backup.pass` holds the backup passphrase, readable by root only (`chmod 600`).
+
 **Standing up a brand-new server straight from an in-app backup:** `install.sh --restore-from` accepts a
 `.zip` here too — only add `--restore-passphrase-file` if that specific backup had one set (a fresh box has
 no admin account of its own yet, so `--admin-user` mode never applies here):
@@ -519,24 +593,25 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > backup, a FAILED backup run in Administration > Backup). The systemd backup and restore-drill units installed by older versions
 > still point into the web folder, so **the nightly backup stops until you do this once on the server**:
 >
+`"$d"` is the fresh download from [Running the server tools as root](../docs/DEPLOYMENT.md#running-the-server-tools-as-root).
+
 > ```bash
-> sudo deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
+> bash "$d"/deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
 > sudo systemctl daemon-reload
 > ```
 >
 > `deploy/update.sh` (run it from `/usr/local/lib/rivetit/deploy/update.sh`: as root it **refuses to run from the web folder**) detects units that
 > still point into the app tree, prints a loud warning and repoints them at the root-owned copy. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
-> commands above. After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
+> commands above. A copy installed from release 26.10.91 or earlier cannot do this on the standard git of Ubuntu 22.04 and 24.04: replace it with a fresh download first ([Running the server tools as root](../docs/DEPLOYMENT.md#running-the-server-tools-as-root)). After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
-> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> `bash "$d"/deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
-> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
-> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
-> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
@@ -545,7 +620,7 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> bash "$d"/deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 
@@ -588,7 +663,7 @@ template and imports `db.sql`, so it starts in the finished state.
    still open, so the defect is not actually closed; after it lands, the authenticated endpoints are the
    only way to the bytes. The block is already in `templates/rivetit-locations.conf`, so instances
    built by `install.sh` from this version have it; an existing hand-maintained vhost (or a shared
-   `snippets/` include) gets it with `sudo deploy/apply-web-routes.sh --domain <domain>` (see
+   `snippets/` include) gets it with `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>` (see
    [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md)); by hand it is:
 
    ```nginx
@@ -617,11 +692,11 @@ installs the shared routes file, runs `nginx -t`, reloads only if it passes and 
 otherwise. Nothing from the app tree runs as root (the PHP analysis is dropped to the unprivileged user, and
 root validates its output strictly), and a human confirms the diff (`y/N`, or `--yes-diff-sha <hash>` from a
 `--dry-run`). Idempotent; `--dry-run` shows a diff, `--check` exits 2 when out of date. `update.sh` only
-checks (dry run, from a root-owned copy) and prints the command; `--install-root-copy` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
+checks (dry run, from a root-owned copy) and prints the command; `install-trusted-tooling.sh` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
 
 ```bash
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
 ```
 
 ## Security model
@@ -648,3 +723,14 @@ regardless of anything else in that document:
    be force-required per user from the user administration screens (`user_config_force_mfa`). None of
    this is turned on by default for the account `scripts/setup_cli.php` creates; do it as one of the
    first things after logging in for the first time.
+
+## Keeping the root-owned tools in step with the app
+
+`sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=<app folder> --channel=production|beta` (once per server;
+new installs do it themselves). A root timer then refreshes `/usr/local/lib/rivetit` within about 15 minutes of an app update. It fetches
+from `https://github.com/TheTractorHacker/RivetIT` only; from the app it takes just the commit id, asked as the web user, and installs it only
+if it is on the chosen channel there and newer than what is installed. `--status` shows the state, `--disable` switches it off; changing
+the channel is `--enable` again.
+
+**This makes the GitHub repository part of the server's security**: whoever can push to the channel branch can run code as root on the
+server. Keep two-factor sign-in on the GitHub account and protect the `production` and `beta` branches.

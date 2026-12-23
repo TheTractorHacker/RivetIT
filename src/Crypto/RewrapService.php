@@ -142,6 +142,10 @@ final class RewrapService
             while (($items = $source->next($cursor, 500)) !== []) {
                 foreach ($items as $item) {
                     $label = $envelope->label($item->ciphertext);
+                    // text that only begins like a sealed value (too short to hold a nonce and a tag) names no key
+                    if (str_starts_with($label, 'v3:') && strlen((string) base64_decode(explode(':', $item->ciphertext, 3)[2], true)) < 29) {
+                        $label = 'unknown';
+                    }
                     if ($label === 'empty') {
                         continue;
                     }
@@ -160,6 +164,24 @@ final class RewrapService
         ksort($totals);
 
         return ['sources' => $per, 'totals' => $totals, 'skipped_cleartext' => $skipped];
+    }
+
+    /**
+     * Keys that stored values name and the key file does not hold.
+     *
+     * @return array<string,int> kid => number of values
+     */
+    public function missingKeys(?array $inventory = null): array
+    {
+        $ring = KeyStore::load()->ring;
+        $missing = [];
+        foreach (($inventory ?? $this->inventory())['totals'] as $label => $n) {
+            if (str_starts_with($label, 'v3:') && !$ring->has(substr($label, 3))) {
+                $missing[substr($label, 3)] = (int) $n;
+            }
+        }
+
+        return $missing;
     }
 
     public function plan(?array $inventory = null): RotationPlan

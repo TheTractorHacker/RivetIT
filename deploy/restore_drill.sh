@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT - restore drill for the root-only encrypted archives made by deploy/backup.sh.
 #
@@ -15,12 +35,13 @@ set -euo pipefail
 # It never touches the live database, never starts the application against the scratch copy, and runs no sync or cron code.
 #
 # Usage:
-#   sudo deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [--backup=<file>] [--dest=<dir>] [--php=<bin>]
+#   sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [--backup=<file>] [--dest=<dir>] [--php=<bin>]
 # Exit code: that of cron/restore_drill.php (0 pass/warn, 1 fail/error, 2 not configured).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 APP_DIR=""; PASSPHRASE_FILE=""; BACKUP_FILE=""; DEST=""; PHP_BIN="php"; KEY_FILE=""; ALLOW_UNAUTH=0
 LOG_FILE="${DRILL_LOG_FILE:-/var/log/itflow-restore-drill.log}"
@@ -29,7 +50,7 @@ print_help() {
     cat <<'HELP'
 RivetIT - restore drill for deploy/backup.sh archives (run as root)
 
-  sudo deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [options]
+  sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [options]
 
 Required:
   --app-dir=<path>           Webroot of the instance (contains config.php, cron/restore_drill.php).
@@ -103,6 +124,7 @@ if ! aeerr="$(rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${WORK}"
     drill_fail "${NAME} could not be authenticated, decrypted and unpacked: ${aeerr:-damaged archive}"
 fi
 [[ -z "${aeerr}" ]] || warn "${aeerr}"
+( rivetit_check_archive "${COMBINED}" ) || drill_fail "${NAME} did not pass the restore input checks (see above)"
 UNPACKED="${WORK}/unpacked"; mkdir -p "${UNPACKED}"
 tar -xzf "${COMBINED}" -C "${UNPACKED}" --no-same-owner --no-same-permissions
 shred -u "${COMBINED}" 2>/dev/null || rm -f "${COMBINED}"

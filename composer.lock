@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f9c12d54265ed38b4865417f5a163ad0",
+    "content-hash": "a3985b01a8307d67d8c6d0485e94280d",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -1935,7 +1935,7 @@
         },
         {
             "name": "rivet/rivet-core",
-            "version": "dev-main",
+            "version": "v1.0.0-rc.91",
             "source": {
                 "type": "git",
                 "url": "https://github.com/TheTractorHacker/rivet-core",
@@ -1963,7 +1963,6 @@
             "suggest": {
                 "ext-pdo_pgsql": "Only for the optional PostgreSQL RMM data store (docs/rmm/POSTGRES.md); MariaDB and MySQL installs never need it."
             },
-            "default-branch": true,
             "type": "library",
             "autoload": {
                 "psr-4": {
@@ -2706,17 +2705,10 @@
         }
     ],
     "packages-dev": [],
-    "aliases": [
-        {
-            "package": "rivet/rivet-core",
-            "version": "dev-main",
-            "alias": "1.0.0-rc.91",
-            "alias_normalized": "1.0.0.0-RC91"
-        }
-    ],
+    "aliases": [],
     "minimum-stability": "stable",
     "stability-flags": {
-        "rivet/rivet-core": 20
+        "rivet/rivet-core": 5
     },
     "prefer-stable": false,
     "prefer-lowest": false,

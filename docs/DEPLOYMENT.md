@@ -212,6 +212,10 @@ Use **Administration > Update**, `php scripts/update_cli.php --update` or `deplo
 github.com. If the package step cannot finish, the site says so and the Update page has a **Finish the update** button (on the
 command line, run `update_cli.php --update` again).
 
+The packages are prepared in `vendor-next/` and replace `vendor/` only when complete, so keep free disk space for a second copy of
+`vendor/`. A server that shows only "RivetIT is being updated" has incomplete packages: run `php scripts/update_cli.php --update`
+in the install folder, as the user that owns the files.
+
 **A plain `git pull` can refuse** with "Your local changes to vendor/composer/... would be overwritten": composer rewrites those
 files on every server. Restore them first, then install the packages again:
 
@@ -226,28 +230,43 @@ composer install --no-dev
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
 
+## Running the server tools as root
+
+The app folder belongs to the web server account, so nothing in it is started as root. Use one of two forms:
+
+1. **The root-owned copy**, `/usr/local/lib/rivetit/deploy/` (backup, restore, update, hardening, web routes, build host).
+2. **A fresh download made by root in a folder only root can write**, to install or replace that copy. In a root shell:
+
+```bash
+d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git "$d" && git -C "$d" checkout -q <commit id from the release page>
+bash "$d"/deploy/install-trusted-tooling.sh --web-user=www-data --app-dir=<app> --repoint-units
+systemctl daemon-reload
+rm -rf "${d:?}"   # delete the download when you are done
+```
+
+`deploy/install.sh` on a new server is run from your own private clone, as described under Bare-metal.
+
 ## Required host step after updating (root-owned deploy tooling)
 
 The privileged scripts (`backup.sh`, `restore_drill.sh`, `restore.sh`, `restore_admin_zip.sh`) refuse to run as root from a folder the web
 user can write, and fail loudly (non-zero exit, `rivetit-deploy` syslog entry, `[REFUSED]` line in their log, a FAILED backup run in
-Administration > Backup). After updating, on bare metal run once:
+Administration > Backup). After updating, on bare metal run once, in the root shell from the section above:
 
 ```bash
-sudo deploy/install-trusted-tooling.sh --repoint-units
-sudo systemctl daemon-reload
+bash "$d"/deploy/install-trusted-tooling.sh --repoint-units
+systemctl daemon-reload
 ```
 
 `deploy/update.sh` does this for you when it finds units still pointing into the app folder; the in-app Update App page cannot (it runs as
 the web user). Docker installs have no systemd units and are not affected. See `deploy/README.md`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
-> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> `bash "$d"/deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
-> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
-> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
-> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
@@ -256,8 +275,23 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> bash "$d"/deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 
 > `<site>` is the domain the instance was installed with and `<path>` its application directory; both are required.
+
+## When an update refuses the .git folder
+
+Update App and `update.sh` stop when another account could write `.git`. It may then hold planted settings that run when git is used, so
+there is one answer, also for code files that another account changed or could have replaced with a link:
+
+1. Do not run git there, and do not change owners or permissions.
+2. Make a backup (Administration > Backup).
+3. Set up a fresh installation from the official address and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
+4. Check the restored uploads for files you do not recognise, above all anything that is a script.
+
+If `.git` is protected but **Update App cannot write to it or to the app files**, do not open them up to more accounts. Update from the
+command line instead: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app folder>`.
+
+Run root commands only from `/usr/local/lib/rivetit` or from a fresh download in a folder only root can write to, never from the web folder.

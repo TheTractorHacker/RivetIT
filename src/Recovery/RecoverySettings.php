@@ -28,6 +28,7 @@ final class RecoverySettings
         'backup_watch_since'       => '0',       // first watcher run, used only when the install date cannot be read
         'alert_repeat_hours'       => '24',      // the same problem is mailed at most this often (the first one is always immediate)
         'alert_email'              => '',        // blank: every active administrator
+        'metrics_pruned_through'   => '',        // UTC hour up to which device metric samples are summarized and removed (MetricRetentionService)
     ];
 
     public static function ready(\mysqli $db): bool

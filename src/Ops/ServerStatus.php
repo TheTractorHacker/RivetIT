@@ -2,6 +2,8 @@
 
 namespace ITFlow\Ops;
 
+require_once __DIR__ . '/../../includes/update_checks.php';
+
 /**
  * One-screen health of the server this app runs on, plus copy-ready commands for the few tasks that need
  * root and so cannot be done from a web page. Read-only: it never changes anything. Every probe is wrapped
@@ -167,7 +169,27 @@ final class ServerStatus
             $d = count($enc) . ' archive(s), ' . self::bytes($size) . '; newest ' . $this->ago($newest) . '. They are stored on this server, so copy the newest one off-site.';
             $out[] = ($this->now - $newest) > 14 * 86400 ? self::c('warn', 'Encrypted disaster-recovery backups', $d) : self::c('ok', 'Encrypted disaster-recovery backups', $d);
         }
+        $offsite = $this->offsiteCheck();
+        if ($offsite !== null) {
+            $out[] = $offsite;
+        }
         return $out;
+    }
+
+    /** The same answer as the notice on Admin > Backup. Null when it cannot be read. */
+    private function offsiteCheck(): ?array
+    {
+        try {
+            if (\ITFlow\Recovery\OffsiteStatus::externalDeclared($this->db)) {
+                return self::c('ok', 'Off-site copy', 'Marked as made outside RivetIT (Administration → Backups).');
+            }
+
+            return \ITFlow\Recovery\OffsiteStatus::hasRecentCopy($this->db)
+                ? self::c('ok', 'Off-site copy', 'A backup was copied off this server in the last ' . \ITFlow\Recovery\OffsiteStatus::RECENT_DAYS . ' days.')
+                : self::c('warn', 'Off-site copy', 'Backups are only on this server, so losing it loses them too. Set up off-site storage in Administration → Backups, or say there that you copy them yourself.');
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function scheduled(): array
@@ -272,8 +294,8 @@ final class ServerStatus
                 'command' => $this->webRoutes->command(), 'caution' => ''];
         }
         return array_merge($extra, [
-            ['title' => 'Install the root-owned tooling copy (once, then after a release that changes deploy/)', 'why' => 'The backup, restore, update and drill scripts run as root, so they refuse to run from this web folder (the web user could rewrite them). This copies deploy/ to ' . self::TOOLING_DIR . '/deploy (root-owned), records the account PHP runs as, and points the nightly backup units at the copy. Do it from a checkout you own and have reviewed if you can (sudo ~/RivetIT/deploy/install-trusted-tooling.sh ...); the command below uses this folder, so only run it if you trust what is in it. Later refreshes: sudo ' . $tool . '/update.sh --app-dir=' . $app . ' --refresh-tooling --trust-commit=<40-character commit id you verified>.',
-                'command' => "sudo bash $app/deploy/install-trusted-tooling.sh --web-user=$web --app-dir=$app --repoint-units\nsudo systemctl daemon-reload", 'caution' => 'The copy is taken from the folder you run it from. Review it first.'],
+            ['title' => 'Install the root-owned tooling copy (once, then after a release that changes deploy/)', 'why' => 'The backup, restore, update and drill scripts run as root, so they refuse to run from this web folder (the web user could rewrite them). These commands copy deploy/ to ' . self::TOOLING_DIR . '/deploy (root-owned), record the account PHP runs as, and point the nightly backup units at the copy. Run them in a root shell. Take the commit id from the release page on GitHub. Later refreshes use update.sh --refresh-tooling --trust-commit=<that id>, run from the root-owned copy.',
+                'command' => \trustedToolingCommands($web, $this->appRoot), 'caution' => 'Run nothing from this web folder as root; check the commit id against the release page.'],
             ['title' => 'Create the backup passphrase file (once)', 'why' => 'The encrypted backup and the safe update both read their passphrase from a private file. Choose a long passphrase and store a copy somewhere safe: without it the archives cannot be opened.',
                 'command' => "sudo install -m 600 /dev/null /root/rivetit-backup.pass\nsudoedit /root/rivetit-backup.pass", 'caution' => ''],
             ['title' => 'Encrypted disaster-recovery backup', 'why' => 'Database, uploads and the encryption key in one encrypted archive, written to the backups folder. Copy the newest file off this server afterwards.',

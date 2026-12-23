@@ -39,7 +39,7 @@ register_exit_hook cleanup
 export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$W" TMPDIR="$W/tmp" RIVETIT_RESTORE_TMPDIR="$W"
 mysql_require_sandbox
 DB=rt8_scratch_app
-nproc_mysql(){ pgrep -u "$(id -u)" -f -- "(mariadb|mysql) .*--defaults-extra-file=$W/app.cnf" | wc -l; }
+nproc_mysql(){ pgrep -u "$(id -u)" -f -- "(mariadb|mysql) .*--defaults(-extra)?-file=$W/app.cnf" | wc -l; }
 cat > "$W/slow.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS `m1` (`a` int);
 INSERT INTO `m1` VALUES (1);

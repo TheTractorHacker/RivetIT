@@ -46,6 +46,22 @@ out="$(runres deploy/restore_admin_zip.sh 5 1 "")"
 [[ "$out" == *"DIE:"* ]] && ok "admin-zip strict + exit 5: stops" || bad "strict: $out"
 # --- (3) update.sh
 UPD="$W/upd.sh"; src deploy/update.sh | awk '/^run_pre_update_backup\(\) \{/,/^}/' > "$UPD"
+# exit 7 = archive without uploads/: update.sh goes on with a warning, a restore's safety backup does not count it
+out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP=0; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ echo "WARN $*"; }; die(){ echo "DIE: $*"; exit 9; }; printf '#!/bin/sh\nexit 7\n' > "$W/backup.sh"; chmod 755 "$W/backup.sh"; . "$UPD"; run_pre_update_backup; echo "CONT" ) 2>&1 | tr '\n' ' ')"
+[[ "$out" == *"NOT uploads/"*CONT* && "$out" != *DIE* && "$out" != *SUCCESS* ]] && ok "update.sh: exit 7 goes on with a warning" || bad "update.sh exit 7: $out"
+[[ "$(bash -c 'source "$1/deploy/lib/common.sh"; rivetit_safety_backup_verdict 7 0' _ "$ROOT")" == fail ]] && ok "a restore does not take exit 7 as a safety backup" || bad "safety verdict 7"
+# backup.sh ends with 7 only when the missing files are the one problem
+post() { bash -c 'SCRIPT_DIR="$1/deploy"; source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/backup_extras.sh"; set +e
+    BACKUP_RESULT_FILE="$2/a.enc"; : > "$2/a.enc"; DEST="$2"; OFFSITE_ENABLED=0; OFFSITE_CONFIG=none; BACKUP_SNAPSHOT_MISSING=$4; BACKUP_DUMP_CHECK_ERROR="$5"; BACKUP_DUMP_CHECK_KIND=refused
+    BACKUP_UPLOADS_ERROR="$3"; backup_report_status() { :; }; backup_post_steps >/dev/null 2>&1; echo $?' _ "$ROOT" "$W" "$@"; }
+got="$(post "" 0 "") $(post "no uploads" 0 "") $(post "no uploads" 1 "") $(post "no uploads" 0 "refused")"
+[[ "$got" == "0 7 4 5" ]] && ok "backup.sh: exit 7 for missing uploads, another verdict comes first" || bad "codes: $got"
+# an archive without uploads/ is never the one retention keeps in place of a complete one
+CL2="$W/cl2.sh"; src deploy/backup.sh | awk '/^cleanup_old_backups\(\) \{/,/^}/' > "$CL2"
+mkdir "$W/keep"; : > "$W/keep/backup-db-20260101T000000Z.tar.gz.enc"; : > "$W/keep/backup-db-20260102T000000Z.tar.gz.enc"; : > "$W/keep/backup-db-20260102T000000Z.tar.gz.enc.nouploads"
+touch -d '40 days ago' "$W/keep/backup-db-20260101T000000Z.tar.gz.enc"; touch -d '30 days ago' "$W/keep/backup-db-20260102T000000Z.tar.gz.enc"
+bash -c 'set -euo pipefail; DEST="$1" RETENTION_DAYS=14; info(){ :; }; warn(){ :; }; rivetit_stage_root(){ echo "$DEST/none"; }; . "$2"; cleanup_old_backups' _ "$W/keep" "$CL2"
+[[ -f "$W/keep/backup-db-20260101T000000Z.tar.gz.enc" && ! -e "$W/keep/backup-db-20260102T000000Z.tar.gz.enc" ]] && ok "retention keeps the newest complete backup, not a newer one without uploads/" || bad "retention: $(ls "$W/keep")"
 for code in 5 6 1 0; do
   out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP=0; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ :; }; die(){ echo "DIE: $*"; exit 9; }
      printf '#!/bin/sh\nexit %s\n' "$code" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; . "$UPD"; run_pre_update_backup ) 2>&1)"

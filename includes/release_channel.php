@@ -92,16 +92,39 @@ function releaseGitCmdIn(string $dir): string
  * Config keys in a checkout's own .git/config that make git run a command (or pull one in from another file). Matched against the
  * lower-cased `section.[subsection.]key` names `git config --list` prints.
  */
-const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)'
+const RELEASE_GIT_FORBIDDEN_KEYS = '/^(diff\.external|include\.path|includeif\..+|core\.(worktree|sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)'
     . '|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)'
     . '|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$/';
 
+function releaseGitRepairHint(string $dir): string
+{
+    // Never "change the owner or permissions": another account may already have written to it.
+    return 'Do not change its owner or permissions by hand. See "When an update refuses the .git folder" in docs/DEPLOYMENT.md.';
+}
+
+/**
+ * Whether the group write bit on $path lets someone other than $uid (or root) write. The rules are in deploy/lib/group_write_shared.py,
+ * which the deploy scripts use too; anything that cannot be checked counts.
+ */
+function releaseGroupWriteShared(string $path, int $uid): bool
+{
+    $owner = function_exists('posix_getpwuid') ? posix_getpwuid($uid) : false;
+    if ($owner === false) {
+        return true;
+    }
+    $out = [];
+    $code = 1;
+    exec("printf '%s\\0' " . escapeshellarg($path) . ' | python3 -I ' . escapeshellarg(dirname(__DIR__) . '/deploy/lib/group_write_shared.py')
+        . ' ' . escapeshellarg($owner['name']) . ' 2>/dev/null', $out, $code);
+
+    return $code !== 0 || $out !== [];
+}
+
 /**
  * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
- * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
+ * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by another account (a shared
  * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
- * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: the fix for a refused repository is the host step
- * `chmod -R go-w .git` (deploy/README.md).
+ * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: what to do with a refused repository is in docs/DEPLOYMENT.md.
  */
 function releaseGitRepoGuard(string $dir): ?string
 {
@@ -116,10 +139,10 @@ function releaseGitRepoGuard(string $dir): ?string
             return "$path is a symlink or not a " . ($isDir ? 'directory' : 'regular file');
         }
         if ($uid !== null && $st['uid'] !== $uid) {
-            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). Fix on the host: sudo chown -R <the update user> " . escapeshellarg($git);
+            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). " . releaseGitRepairHint($dir);
         }
-        if (($st['mode'] & 0022) !== 0) {
-            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. Fix on the host: sudo chmod -R go-w %s && sudo chown -R <the update user> %s (or run deploy/install-trusted-tooling.sh --fix-git-perms)', $path, $st['mode'] & 07777, escapeshellarg($git), escapeshellarg($git));
+        if (($st['mode'] & 0002) !== 0 || (($st['mode'] & 0020) !== 0 && releaseGroupWriteShared($path, $st['uid']))) {
+            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. ', $path, $st['mode'] & 07777) . releaseGitRepairHint($dir);
         }
     }
     $out = [];

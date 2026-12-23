@@ -9,6 +9,7 @@ if ($unfinished !== '' && !empty($session_is_admin)) {
 }
 
 require_once "includes/inc_all_admin.php";
+require_once "../includes/rmm_bootstrap.php";
 
 require_once "../includes/database_version.php";
 require_once "../includes/update_checks.php";
@@ -74,7 +75,11 @@ $csrf_url = urlencode($_SESSION['csrf_token']);
 $h = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
 $short_hash = static fn($hash): string => strlen((string) $hash) > 12 ? substr((string) $hash, 0, 9) : (string) $hash;
 
-if ($db_update_pending && $db_cmp === 0) {
+require_once "../includes/db_privileges.php";
+$db_problem = dbPrivilegeProblem($mysqli);
+if ($db_problem !== '') {
+    $status = updateDatabaseHeadline($core_check, $db_problem);
+} elseif ($db_update_pending && $db_cmp === 0) {
     $status = ['warn', 'Database update needed', count($core_pending) . ' RivetCore migration' . (count($core_pending) === 1 ? ' has' : 's have') . ' not been applied yet. Run the database update to finish installing this release.'];
 } elseif ($db_update_pending) {
     $status = ['warn', 'Database update needed', 'The code on this server expects database version ' . $db_latest . ', but the database is at ' . $db_current . '. Run the database update to finish installing this release.'];
@@ -83,10 +88,10 @@ if ($db_update_pending && $db_cmp === 0) {
         . ($latest_version_tag !== $current_version_tag ? ': ' . $current_version_tag . ' to ' . $latest_version_tag . '.' : ' (newer commits, no new release number yet).')];
 } elseif ($db_cmp < 0) {
     $status = ['crit', 'Database is newer than this code', 'The database (' . $db_current . ') is ahead of this code (' . $db_latest . '). Do not run more updates; see Checks below.'];
+} elseif (($db_headline = updateDatabaseHeadline($core_check, '')) !== null) {
+    $status = $db_headline;
 } elseif ($fetch_failed) {
     $status = ['warn', 'Could not check for updates', 'The update source could not be reached, so this page cannot tell whether a newer release exists. What is installed is shown below.'];
-} elseif ($core_check === null) {
-    $status = ['warn', 'Could not check for pending migrations', 'This page could not ask RivetCore which migrations have been applied, so it cannot say the database is up to date. Check the PHP error log, and that the PHP libraries are installed.'];
 } else {
     $status = ['ok', 'Up to date', 'This server runs the latest release on the ' . $channel_label . ' channel.'];
 }
@@ -228,6 +233,8 @@ $changelog_link = APP_CHANGELOG_URL !== ''
                             <?= $pill('warn', $db_cmp === 0 ? 'Core migrations waiting' : 'Needs ' . $db_latest) ?>
                         <?php } elseif ($db_cmp < 0) { ?>
                             <?= $pill('crit', 'Newer than code (' . $db_latest . ')') ?>
+                        <?php } elseif ($core_check === null) { ?>
+                            <?= $pill('warn', 'Could not check') ?>
                         <?php } else { ?>
                             <?= $pill('ok', 'Matches the code') ?>
                         <?php } ?>
@@ -425,13 +432,13 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         <strong>Server step required after this update.</strong> The backup, restore-drill and update tooling now runs from a root-owned
         copy, and it refuses to run from the web folder. After updating, an administrator must run these once on the server
         (they cannot be done from this page):
-        <pre class="mb-0 mt-2"><code>sudo bash <?= htmlspecialchars($app_deploy, ENT_QUOTES) ?>/install-trusted-tooling.sh --web-user=<?= htmlspecialchars(function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data', ENT_QUOTES) ?> --repoint-units
-sudo systemctl daemon-reload</code></pre>
-        (the full path above is this install's own deploy folder and the account is the one PHP-FPM runs as; run it from a checkout you trust, then run the tools from
-        <code>/usr/local/lib/rivetit/deploy/</code>)
+        <pre class="mb-0 mt-2"><code><?= htmlspecialchars(trustedToolingCommands(function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data', dirname(__DIR__)), ENT_QUOTES) ?></code></pre>
+        (as root; take the commit id of this release from the release page on GitHub, not from this server)
         Until then the nightly backup fails and Administration &gt; Backup shows it as failed. See deploy/README.md.
     </div>
     <?php } ?>
+
+    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__), '/usr/local/lib/rivetit/deploy', trustedToolingNeedsPostgres($mysqli)) ?>
 
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
