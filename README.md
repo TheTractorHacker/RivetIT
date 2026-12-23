@@ -201,7 +201,7 @@ app remains a separate project for MSP installations.
 
 ## Self-Hosting
 
-One install per organization, on your own server. RivetIT is PHP 8.5 with MariaDB (MySQL-compatible),
+One install per organization, on your own server. RivetIT is PHP 8.5 with MariaDB 10.6 or newer (MySQL does not work),
 served by nginx, with Redis for live updates. Composer dependencies are committed in `vendor/`. Two
 supported ways to run it are described in full in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), with the
 flag-by-flag reference in [deploy/README.md](deploy/README.md).

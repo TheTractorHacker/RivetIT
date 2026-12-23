@@ -161,13 +161,14 @@ function rivetUploadWriteGuards(string $uploadDir, array $guards): void
                 continue;
             }
         }
-        if (is_link($target) || is_file($target)) {
-            unlink($target);
-        }
-        if (file_put_contents($target, $content) === false) {
+        // Written beside it and renamed over it: the guard is never missing, and a failed write leaves what was there.
+        $new = dirname($target) . '/.ht-new-' . bin2hex(random_bytes(6));
+        if (file_put_contents($new, $content) !== strlen($content) || !chmod($new, 0640) || !rename($new, $target)) {
+            if (is_file($new)) {
+                unlink($new);
+            }
             throw new RuntimeException("cannot write the guard file $name");
         }
-        chmod($target, 0640);
     }
 }
 

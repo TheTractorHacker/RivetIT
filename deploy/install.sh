@@ -601,6 +601,18 @@ apt_install_if_missing() {
     fi
 }
 
+# RivetIT needs MariaDB (its database updates do not run on MySQL). Refused before apt: installing mariadb-server over a MySQL server
+# would replace it.
+refuse_mysql_server() {
+    local v="" d=""
+    # MariaDB ships mariadbd; its version text can be set to anything, so the name is not judged when that is there
+    { ! command -v mariadbd >/dev/null 2>&1 && [[ ! -x /usr/sbin/mariadbd ]]; } || return 0
+    for d in "$(command -v mysqld || true)" /usr/sbin/mysqld /usr/local/mysql/bin/mysqld; do
+        [[ -n "${d}" && -x "${d}" ]] && { v="$("${d}" --version 2>/dev/null || true)"; break; }
+    done
+    [[ -z "${v}" || "${v}" == *MariaDB* ]] || die "This machine runs MySQL (${v}). RivetIT needs MariaDB 10.6 or newer. Nothing was changed. Use a machine without MySQL, or move to MariaDB first: docs/DEPLOYMENT.md, \"RivetIT needs MariaDB\"."
+}
+
 install_packages() {
     info "Updating APT package index..."
     apt-get update -qq
@@ -716,9 +728,9 @@ setup_upload_dirs() {
     local d
     # Only the folders: set_file_permissions() adds the index.php placeholders once the tree belongs to the web user.
     for d in "${UPLOAD_SUBDIRS[@]}"; do
-        mkdir -p "${APP_DIR}/uploads/${d}"
+        rivetit_in_dir "${APP_DIR}" "${APP_DIR}/uploads/${d}" true || die "Cannot create ${APP_DIR}/uploads/${d}: it, or a folder above it, is a link or not a folder."
     done
-    mkdir -p "${APP_DIR}/backups"
+    rivetit_in_dir "${APP_DIR}" "${APP_DIR}/backups" true || die "Cannot create ${APP_DIR}/backups: it is a link or not a folder."
 }
 
 # IT-RT18: config.php is made 640 by the web user itself (setup_cli.php already created it www-data-owned): root never chmod/chowns a name the web
@@ -817,6 +829,19 @@ provision_database() {
 [client]
 user=root
 EOF
+
+    # The name alone never refuses a server (a proxy or --version= can rewrite it): MySQL is a server that answers and has none of MariaDB's own.
+    local server_version executable aria
+    server_version="$(mysql --defaults-extra-file="${defaults_file}" -N -e 'SELECT VERSION()' 2>/dev/null || true)"
+    if [[ "${server_version}" != *MariaDB* ]]; then
+        executable="$(mysql --defaults-extra-file="${defaults_file}" --comments -N -e 'SELECT 0 /*M! +1 */' 2>/dev/null || true)"
+        aria="$(mysql --defaults-extra-file="${defaults_file}" -N -e "SHOW VARIABLES LIKE 'aria_block_size'" 2>/dev/null)" || aria="unknown"
+        if [[ -n "${server_version}" && "${executable}" == "0" && -z "${aria}" ]]; then
+            die "The database server is MySQL (it reports ${server_version}). RivetIT needs MariaDB 10.6 or newer. No database was created."
+        elif [[ "${executable}" != "1" && ( -z "${aria}" || "${aria}" == "unknown" ) ]]; then
+            warn "Could not tell whether this database server is MariaDB (it reports '${server_version}'). RivetIT needs MariaDB 10.6 or newer; going on."
+        fi
+    fi
 
     # Least privilege: SELECT/INSERT/UPDATE/DELETE for normal operation, plus
     # CREATE/ALTER/DROP/INDEX because the app's own versioned migration
@@ -1691,6 +1716,7 @@ main() {
     # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
     [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
+    refuse_mysql_server
 
     if [[ -z "${APP_DIR}" ]]; then
         APP_DIR="/var/www/${DOMAIN}"

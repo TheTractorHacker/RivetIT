@@ -73,8 +73,8 @@ $csrf = $_SESSION['csrf_token'];
         <?php if ($route_banner !== null) { ?>
             <div class="alert alert-danger">
                 <strong>Built-in sign-in is on, but the web server does not answer <code><?= nullable_htmlentities($as_metadata_url) ?></code>.</strong>
-                Claude and other MCP apps cannot connect until it does: the web server is missing a route. On the server, as root, run:
-                <pre class="border rounded p-2 small mt-2 mb-0" style="white-space:pre-wrap"><?= nullable_htmlentities($route_banner) ?></pre>
+                Claude and other MCP apps cannot connect until it does: the web server is missing a route. <?= $route_banner === '' ? 'Install the server tools first (Administration &rarr; Update shows the commands), then this page gives the command.' : 'Nothing adds it by itself. On the server, as root, first run this with --dry-run to see the change, then with --yes-diff-sha and the hash it prints:' ?>
+                <?php if ($route_banner !== '') { ?><pre class="border rounded p-2 small mt-2 mb-0" style="white-space:pre-wrap"><?= nullable_htmlentities($route_banner) ?></pre><?php } ?>
                 <span class="small">It backs up the nginx files it changes, tests the result, reloads only if the test passes and puts everything back otherwise. See Administration &rarr; Server status.</span>
             </div>
         <?php } ?>

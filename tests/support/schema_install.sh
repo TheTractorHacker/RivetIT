@@ -24,7 +24,7 @@ work="$(mktemp -d /tmp/schema.XXXXXX)"; chmod 755 "${work}"
 trap 'rm -rf "${work}" 2>/dev/null || sudo rm -rf "${work}"' EXIT
 umask 022
 app="${work}/app"; db="ci_schema_$$"
-root() { mariadb --no-defaults -S "${sock}" -uroot "$@"; }
+root() { mariadb --no-defaults --skip-ssl -S "${sock}" -uroot "$@"; }   # a socket needs no TLS; newer clients insist and MariaDB 10.6 has none
 mkdir "${work}/ini"; printf 'mysqli.default_socket=%s\npdo_mysql.default_socket=%s\n' "${sock}" "${sock}" > "${work}/ini/zz-schema.ini"
 export PHP_INI_SCAN_DIR=":${work}/ini" RIVETIT_KEYFILE="${work}/keys.json" RIVETMSP_KEYFILE="${work}/keys.json"
 export RIVETIT_REDIS_HOST=127.0.0.1 RIVETIT_REDIS_PORT=1 RIVETMSP_REDIS_HOST=127.0.0.1 RIVETMSP_REDIS_PORT=1
@@ -114,7 +114,8 @@ case "${mode}" in
             sudo cp "${work}/ini/zz-schema.ini" "$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')/zz-schema.ini"
             # RivetIT's update.sh runs only from its own trusted folder
             tooling=/usr/local/lib/schema-old-deploy
-            ! git -C "${repo}" show "${old}:deploy/update.sh" | grep -q RIVETIT_TRUSTED_DIR || tooling=/usr/local/lib/rivetit
+            # no grep -q: it closes the pipe early, git then fails under pipefail and the answer comes out wrong
+            ! git -C "${repo}" show "${old}:deploy/update.sh" | grep RIVETIT_TRUSTED_DIR >/dev/null || tooling=/usr/local/lib/rivetit
             sudo rm -rf "${tooling}/deploy"; sudo mkdir -p "${tooling}"
             git -C "${repo}" archive "${old}" deploy | sudo tar -x -C "${tooling}" --no-same-owner
             sudo chmod -R go-w "${tooling}"   # git archive writes group-writable modes; the updater refuses those
