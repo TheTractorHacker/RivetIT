@@ -982,7 +982,11 @@ if (isset($_POST['device_action'])) {
         case 'allow_reenroll':
             $r = $ea_tech->allowReenroll($ea_who, $id); break;
         case 'set_ring':
-            $r = $ea_tech->setRing($ea_who, $id, (string) ($_POST['ring'] ?? '')); break;
+            $r = $ea_tech->setRing($ea_who, $id, (string) ($_POST['ring'] ?? ''));
+            if ($r->ok) {
+                logAction('Endpoint Agent', 'Update Ring Changed', sanitizeInput("$session_name put device $id in the " . (string) $_POST['ring'] . ' update ring'));
+            }
+            break;
         case 'clear_update_failures':
             $r = $ea_tech->clearUpdateFailures($ea_who, $id); break;
         case 'set_automation_disabled':

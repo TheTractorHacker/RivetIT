@@ -65,10 +65,22 @@ $posted_ids = static function (string $key): array {
 
     return $ids;
 };
-if (in_array($action, ['move_options', 'move_locations', 'update_explain', 'update_push'], true) && !$rmm->enabled()) {
+if (in_array($action, ['move_options', 'move_locations', 'update_explain', 'update_push', 'set_ring'], true) && !$rmm->enabled()) {
     $json(404, ['success' => false, 'code' => 'module_off', 'error' => RIVET_RMM_MODULE_OFF_MESSAGE]);
 }
+// The update ring and "update this computer" are for administrators only. Core asks rmm.device.manage (administrators in RivetIT) again.
+if (($action === 'set_ring' || $action === 'update_push') && empty($session_is_admin)) {
+    $json(403, ['success' => false, 'code' => 'forbidden', 'error' => 'Administrator access is required.']);
+}
 switch ($action) {
+    case 'set_ring':
+        $ring = (string) ($_POST['ring'] ?? '');
+        $sr = $tech->setRing($who, $device_id, $ring);
+        if ($sr->ok) {
+            $dev = $tech->visibleDevice($uid, $device_id);
+            logAction('Endpoint Agent', 'Update Ring Changed', sanitizeInput("$session_name put " . ($dev['hostname'] ?? "device $device_id") . " in the $ring update ring"), (int) ($dev['client_id'] ?? 0), (int) ($dev['asset_id'] ?? 0));
+        }
+        $json($sr->ok ? 200 : $sr->http, ['success' => $sr->ok, 'code' => $sr->code, ($sr->ok ? 'message' : 'error') => $sr->message]);
     case 'move_options':
         $dev = $tech->visibleDevice($uid, $device_id);
         if ($dev === null) {
