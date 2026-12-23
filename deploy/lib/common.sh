@@ -2281,10 +2281,14 @@ apply_settings_enc_key() {
         set -e
         umask 077
         tmp=""
-        trap "[[ -z \"\${tmp}\" ]] || rm -f -- \"\${tmp}\"" EXIT
-        trap "exit 129" HUP
-        trap "exit 130" INT
-        trap "exit 143" TERM
+        # Stopped as root, this shell is signalled twice (the group, then runuser), and the second must not cut the removal short. So every
+        # trap first ignores further signals and removes the copy itself. PIPE is ignored: the log pipe dies with the same signal.
+        drop() { trap "" HUP INT TERM; [[ -z "${tmp}" ]] || rm -f -- "${tmp}"; }
+        trap "" PIPE
+        trap drop EXIT
+        trap "drop; exit 129" HUP
+        trap "drop; exit 130" INT
+        trap "drop; exit 143" TERM
         tmp="$(mktemp "$(dirname -- "$1")/.config.php.XXXXXXXX")"
         sed -f - -- "$1" > "${tmp}"
         # as sed -i did: the owner and group where the writer may set them, else the group, else its own

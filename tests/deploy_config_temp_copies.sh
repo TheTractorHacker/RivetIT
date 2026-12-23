@@ -38,6 +38,22 @@ for sig in INT TERM HUP ''; do
     [[ "$(head -1 "$T/seen")" == "600 $T/app/.config.php."???????? && "$(sed -n 2p "$T/seen")" == has-key ]] && ok "$name: the copy is .config.php.XXXXXXXX, 0600 while it holds the key" || bad "$name: $(cat "$T/seen") $o"
     untouched && [[ "$o" != *WENT-ON* ]] && ok "$name: the copy is removed, config.php unchanged" || bad "$name: $(ls -A "$T/app") $o"
 done
+# as root, runuser adds its own TERM to the signal the whole restore got: a second signal must not cut the removal short
+fresh
+printf '#!/bin/sh\nkill -s INT "$PPID"; kill -s TERM "$PPID"\n' > "$T/bin/chmod"
+for i in 1 2 3 4 5; do
+    o="$(run "PATH=\"$T/bin:\$PATH\"; as_app_user() { shift; env --default-signal=INT,TERM,HUP \"\$@\"; }; apply_settings_enc_key \"$T/app/config.php\" $HEX; echo WENT-ON")"
+    untouched && [[ "$o" != *WENT-ON* ]] || break
+done
+untouched && [[ "$o" != *WENT-ON* ]] && ok "two signals at once: the copy is removed, config.php unchanged" || bad "two signals: $(ls -A "$T/app") $o"
+# ...also when the second one lands inside the cleanup itself: here a TERM is sent just before the rm that removes the copy
+fresh
+cat > "$T/second" <<'SH'
+rm() { echo sent >> "$SENT"; kill -s TERM $$; command rm "$@"; }
+SH
+printf '#!/bin/sh\nkill -s INT "$PPID"\n' > "$T/bin/chmod"; : > "$T/sent"
+o="$(run "PATH=\"$T/bin:\$PATH\"; as_app_user() { shift; [[ \$1 == bash ]] || { \"\$@\"; return; }; env --default-signal=INT,TERM,HUP BASH_ENV=\"$T/second\" SENT=\"$T/sent\" \"\$@\"; }; apply_settings_enc_key \"$T/app/config.php\" $HEX; echo WENT-ON")"
+[[ -s "$T/sent" ]] && untouched && [[ "$o" != *WENT-ON* ]] && ok "a second signal during the cleanup: the copy is still removed" || bad "signal in cleanup (sent: $(cat "$T/sent")): $(ls -A "$T/app") $o"
 for mode in 640 600 660; do
     fresh "$mode"; g="$(stat -c %u:%g "$T/app/config.php")"; o="$(run "apply_settings_enc_key \"$T/app/config.php\" $HEX")"
     grep -q "'$HEX';" "$T/app/config.php" && grep -q "config_app_name = 'x'" "$T/app/config.php" && [[ "$(stat -c %a "$T/app/config.php")" == "$mode" && "$(stat -c %u:%g "$T/app/config.php")" == "$g" && "$(ls -A "$T/app")" == config.php ]] \
