@@ -51,6 +51,7 @@ tests/deploy_group_write.sh
 tests/deploy_no_root_from_app.sh
 tests/deploy_lock_handles.sh
 tests/deploy_update_owner.sh
+tests/deploy_uploads_swap.sh
 tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh
@@ -518,6 +519,7 @@ tests/quality_ssrf.php
 tests/redis_isolation_scan.php
 tests/reports_bootstrap.php
 tests/reports_department_scope.php
+tests/crypto_registry_complete.php
 tests/restore_manifest_key.php
 tests/rivetdocs_link.php
 tests/rmm_asset_lifecycle.php
@@ -568,6 +570,7 @@ tests/secauthz_inj_9.php
 tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
+tests/security_key_retire.php
 tests/security_login_http.php
 tests/security_mfa.php
 tests/security_passwords.php
