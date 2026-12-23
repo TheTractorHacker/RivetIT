@@ -57,6 +57,7 @@ tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh
 tests/deploy_backup_files.sh
+tests/deploy_config_temp_copies.sh
 tests/deploy_cron_nginx_ds49_50.sh
 tests/deploy_cronmgr_helper_hardening.sh
 tests/deploy_cronmgr_installer.sh
@@ -473,6 +474,7 @@ tests/it_rt_delta_13_uploads_indexes.php
 tests/it_rt_delta_14_rmm_tiles_scope.php
 tests/it_sec_api_gate_test.php
 tests/it_sec_apps_scope_test.php
+tests/it_sec_apps_bulk_test.php
 tests/it_sec_clamav_count_test.php
 tests/it_sec_display_test.php
 tests/it_sec_pages_hardening_test.php
