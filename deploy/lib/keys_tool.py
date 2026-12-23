@@ -123,25 +123,32 @@ def folder_of(a):
     if not os.path.isabs(path) or os.path.islink(path):
         raise Stop('--keyfile must be an absolute path to a file, not a link.')
     folder = os.path.dirname(path)
-    if not os.path.isdir(folder):
-        if a['cmd'] != 'generate':
-            raise Stop('%s does not exist. Run generate first.' % folder)
-        os.mkdir(folder, 0o755)
-        os.chmod(folder, 0o755)
+    make = not os.path.lexists(folder)
+    if make and a['cmd'] != 'generate':
+        raise Stop('%s does not exist. Run generate first.' % folder)
     if a['root']:
-        p = os.path.realpath(folder)
+        own = os.path.realpath(os.path.dirname(folder) if make else folder)
+        p = own
         while True:
             s = os.stat(p)
-            if s.st_uid != 0 or (s.st_mode & 0o022 and not (s.st_mode & stat.S_ISVTX)):
+            # a sticky world-writable folder is tolerable above the key folder, never as the key folder or the one it is made in
+            if s.st_uid != 0 or (s.st_mode & 0o022 and (p == own or not s.st_mode & stat.S_ISVTX)):
                 extra = '' if path == '/etc/rivetit/keys.json' else ' --keyfile=%s' % path
                 how = ('Run this first:\n  sudo %s/keys.sh --app-dir=%s%s secure-folder\n'
                        'The key panel in the app then shows the keys but cannot change them; use this tool for that.'
                        % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), a['app-dir'], extra)
-                       if p == os.path.realpath(folder) else 'Keep the key file in a folder under /etc.')
+                       if p == own and not make and not s.st_mode & stat.S_ISVTX else 'Keep the key file in a folder of its own under /etc.')
                 raise Stop('%s can be changed by an account other than root, so the key file cannot be written safely. %s' % (p, how))
             if p == '/':
                 break
             p = os.path.dirname(p)
+    if make:
+        os.mkdir(folder, 0o755)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchmod(fd, 0o755)
+        finally:
+            os.close(fd)
     return folder
 
 
@@ -197,12 +204,30 @@ def secure_folder(a):
         data = read_file(path)
         parse(data)
         print('The file as it was is kept in %s' % keep_old(a, data))
-        put(path, data, 0o640, web.pw_gid if web else None)
+        gid = None
+        if web:
+            gid = s.st_gid if s.st_uid == 0 and s.st_gid != 0 else web.pw_gid
+        put(path, data, 0o640, gid)
         print('%s was written anew (root, readable by the web server), with the same keys.' % path)
         status(a, data)
     others = sorted(n for n in os.listdir(folder) if os.lstat(os.path.join(folder, n)).st_uid != me)
     if others:
         print('Also in %s and not owned by root, left as they are (check them): %s' % (folder, ', '.join(repr(n) for n in others)))
+
+
+def run_apart(cmd, cwd):
+    """A command for the web user, in a session of its own (it gets no terminal of root's); the whole group goes when it is stopped."""
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True,
+                          env={'PATH': os.environ.get('PATH', '/usr/sbin:/usr/bin:/sbin:/bin'), 'LANG': 'C'}) as p:
+        try:
+            out, _ = p.communicate(timeout=300)
+        except BaseException:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            raise
+    return p.returncode, out
 
 
 def check(a, keyfile=None):
@@ -212,20 +237,20 @@ def check(a, keyfile=None):
     if a['root']:
         cmd = ['runuser', '-u', a['web-user'], '--', 'sh', '-c', 'umask 022; exec "$@"', 'sh'] + cmd
     try:
-        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd='/', timeout=300)
+        code, stdout = run_apart(cmd, '/')
     except (OSError, subprocess.TimeoutExpired):
         return None
-    lines = r.stdout[:2_000_000].decode('ascii', 'replace').splitlines()
-    if r.returncode != 0 or not lines or lines[-1] != 'DONE':
+    lines = stdout[:2_000_000].decode('ascii', 'replace').splitlines()
+    if code != 0 or not lines or lines[-1] != 'DONE':
         return None
-    out = {'open': {}, 'use': {}, 'seal': None, 'source': None, 'path': None, 'legacy': ''}
+    out = {'open': {}, 'use': {}, 'seal': None, 'source': None, 'path': None, 'legacy': '', 'vault': None}
     for line in lines:
         w = line.split(' ')
         if w[0] == 'OPEN' and len(w) == 4:
             out['open'][(w[1], w[2])] = w[3]
         elif w[0] == 'USE' and len(w) == 3 and w[2].isdigit():
             out['use'][w[1]] = int(w[2])
-        elif w[0] in ('SEAL', 'SOURCE', 'PATH', 'LEGACY') and len(w) >= 2:
+        elif w[0] in ('SEAL', 'SOURCE', 'PATH', 'LEGACY', 'VAULT') and len(w) >= 2:
             out[w[0].lower()] = line[len(w[0]) + 1:]
     return out
 
@@ -235,7 +260,7 @@ def proves(a, before, after, ignore_kid=None):
         return 'the app cannot use the new key file'
     lost = [s for s, label in before['open'].items() if s not in after['open'] and label != 'v3:%s' % ignore_kid]
     if lost:
-        return 'the app can no longer open %d stored secret(s), for example in %s' % (len(lost), lost[0][0])
+        return 'the app can no longer open %d stored secret(s), for example in %s' % (len(lost), re.sub(r'[^A-Za-z0-9_.]', '?', lost[0][0])[:80])
     return None
 
 
@@ -260,9 +285,30 @@ def keep_old(a, data):
     os.chmod(d, 0o700)
     name = os.path.join(d, 'keys-%s-%s.json' % (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f'), secrets.token_hex(2)))
     put(name, data, 0o600, None)
-    for old in sorted(glob.glob(os.path.join(d, 'keys-*.json')))[:-KEEP]:
-        os.unlink(old)
+    prune(a, d)
     return name
+
+
+def prune(a, d):
+    """The newest KEEP copies stay, and for every key that is in a copy but no longer in the key file, the newest copy that holds it."""
+    def kids(path):
+        try:
+            return set(json.loads(read_file(path).decode())['keys'])
+        except (OSError, Stop, ValueError, KeyError, TypeError):
+            return None
+    copies = sorted(glob.glob(os.path.join(d, 'keys-*.json')), reverse=True)
+    live = kids(a['keyfile'])
+    if live is None:
+        return
+    covered = set()
+    for i, path in enumerate(copies):
+        have = kids(path)
+        if have is None:
+            continue
+        only = have - live - covered
+        covered |= have
+        if i >= KEEP and not only:
+            os.unlink(path)
 
 
 def change(a, old, before):
@@ -299,9 +345,17 @@ def change(a, old, before):
         return d, kid
     if kid == d.get('active'):
         raise Stop('The active key cannot be retired; make another key active and move the values first.')
+    if before['vault'] is None:
+        raise Stop('The app could not say which key the credential vault\'s data key is on, so nothing is retired.')
+    if before['vault'] == kid:   # --force does not reach past this
+        raise Stop('The credential vault\'s data key is on key "%s". Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % kid)
     uses = before['use'].get(kid, 0)
     if uses and not a['force']:
         raise Stop('%d stored value(s) still use key "%s". Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % (uses, kid))
+    print('Removing key "%s". An old database dump still needs it: keep a copy of the key file as long as your oldest backup.' % kid)
+    print('Type the key id to remove it: ', end='', flush=True)
+    if sys.stdin.readline().strip() != kid:
+        raise Stop('Not confirmed. Nothing was changed.')
     del d['keys'][kid]
     return d, kid
 
@@ -329,7 +383,7 @@ def run():
     gid = None
     if a['root']:
         gid = pwd.getpwnam(a['web-user']).pw_gid
-    if a['root'] and subprocess.run(['runuser', '-u', a['web-user'], '--', 'test', '-x', folder], cwd='/').returncode != 0:
+    if a['root'] and run_apart(['runuser', '-u', a['web-user'], '--', 'test', '-x', folder], '/')[0] != 0:
         raise Stop('The web server cannot enter %s, so the app could not read a key file there. As root: chmod 755 %s' % (folder, folder))
     lock = os.open(os.path.join(folder, '.keys.lock'), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -356,7 +410,8 @@ def run():
         for k, entry in old['keys'].items():
             if not (a['cmd'] == 'retire' and k == a['kid']) and new['keys'].get(k) != entry:
                 raise Stop('Internal check failed: an existing key would change. Nothing was changed.')
-        print('The file as it was is kept in %s' % keep_old(a, old_data))
+        kept = keep_old(a, old_data)
+        print('The file as it was is kept in %s' % kept)
 
     def put_back():
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -365,11 +420,14 @@ def run():
             if os.path.exists(path) and read_file(path) == data:
                 os.unlink(path)
         else:
-            put(path, old_data, 0o640, gid)
+            put(path, old_data, 0o640, keep_gid)
 
+    keep_gid = gid
+    if a['root'] and exists and os.stat(path).st_uid == 0 and os.stat(path).st_gid != 0:
+        keep_gid = os.stat(path).st_gid
     done = False
     try:
-        put(path, data, 0o640, gid)
+        put(path, data, 0o640, keep_gid)
         ignore = a['kid'] if a['cmd'] == 'retire' else None
         problem = proves(a, before, check(a), ignore)
         if problem is None:
@@ -379,13 +437,17 @@ def run():
         done = True
     finally:
         if not done:
-            put_back()
+            try:
+                put_back()
+            except (OSError, Stop) as e:
+                raise Stop('The change failed AND the previous key file could not be put back (%s). %s now holds the changed file. %s'
+                           % (e, path, 'Copy %s over it as root.' % kept if old_data is not None else 'Remove it as root.'))
 
     what = {'generate': 'Created', 'add-key': 'Added key %s to' % kid, 'set-active': 'Made %s active in' % kid, 'retire': 'Removed key %s from' % kid}[a['cmd']]
     print('%s %s.' % (what, path))
     status(a, data)
     n = len(before['open'])
-    print('Checked: the app opens the %d stored secret(s) it opened before, with the file and with a copy of it.' % n if n
+    print('Checked (a sample, up to 5 of each kind): the app opens the %d stored secret(s) it opened before, with the file and with a copy of it.' % n if n
           else 'Checked: no stored secret to open yet; the app sealed and opened a test value with the file and with a copy of it.')
     print('\nSAVE A COPY OF %s OFF THIS SERVER NOW. Without it the stored secrets in a backup cannot be opened.' % path)
     print('It is as secret as the passwords it protects: move it over an encrypted connection only.')

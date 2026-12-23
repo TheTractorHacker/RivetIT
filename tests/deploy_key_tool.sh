@@ -22,6 +22,8 @@ echo "OPEN settings.a 111111111111 legacy:ENC2"
 if [[ -f "$T/lose" ]] && ! cmp -s "$T/kf/keys.json" "$T/before.json"; then :; else echo "OPEN settings.b 222222222222 legacy:ENC2"; fi
 [[ ! -f "$T/uses" ]] || echo "USE \$(cat "$T/uses") 3"
 [[ -n "\${copy}" ]] || echo "LEGACY \$(printf '%s' "\$(printf 'ab%.0s' {1..4})0123456789abcdef0123456789abcdef0123456789abcdef01234567" | base64 -w0)"
+[[ -f "$T/novault" ]] || echo "VAULT \$(cat "$T/vault" 2>/dev/null || echo -)"
+if [[ -f "$T/breakrestore" ]] && ! cmp -s "$T/kf/keys.json" "$T/before.json"; then chmod 500 "$T/kf"; exit 3; fi
 echo DONE
 FAKE
 chmod +x "$T/bin/php"
@@ -53,8 +55,13 @@ cp "$T/kf/keys.json" "$T/before.json"
 keys status && grep -q ACTIVE "$T/out" && ! grep -qFf <(hex) "$T/out" && ok "status shows the keys by id only" || bad "status"
 keys retire "$new"; [[ $? -ne 0 ]] && unchanged && ok "the active key cannot be retired" || bad "retired active"
 echo k1 > "$T/uses"; keys retire k1; rc=$?; [[ $rc -ne 0 ]] && grep -q "still use" "$T/out" && unchanged && ok "a key in use cannot be retired" || bad "retired a used key"; rm "$T/uses"
-keys set-active k1 && keys retire "$new" && [[ "$(kids)" == "k1 k1" && "$(entry k1)" == "$k1" ]] && ok "set-active and retire change only what was asked" || bad "set-active/retire"
-for i in 1 2 3 4 5 6; do keys add-key; done; [[ "$(ls "$T/bak" | wc -l)" -eq 5 ]] && ok "the newest 5 copies are kept" || bad "copies: $(ls "$T/bak" | wc -l)"
+keys set-active k1 && { echo wrong | keys retire "$new"; [[ $? -ne 0 ]] && grep -q "Not confirmed" "$T/out" && ok "retire wants the key id typed" || bad "no confirmation"; }
+echo "$new" > "$T/vault"; echo "$new" | keys retire "$new" --force; rc=$?; rm "$T/vault"; [[ $rc -ne 0 ]] && grep -q "vault" "$T/out" && ok "the key under the vault data key stays, also with --force" || bad "vault retire rc=$rc"
+: > "$T/novault"; echo "$new" | keys retire "$new"; rc=$?; rm "$T/novault"; [[ $rc -ne 0 ]] && ok "no answer about the vault: nothing is retired" || bad "novault"
+echo "$new" | keys retire "$new" && [[ "$(kids)" == "k1 k1" && "$(entry k1)" == "$k1" ]] && ok "set-active and retire change only what was asked" || bad "set-active/retire"
+for i in 1 2 3 4 5 6 7; do keys add-key; done; n="$(ls "$T/bak" | wc -l)"; [[ "$n" -eq 6 ]] && grep -l "\"$new\"" "$T/bak"/*.json >/dev/null && ok "the newest 5 copies, and the newest one with the removed key" || bad "copies: $n"
+cp "$T/kf/keys.json" "$T/before.json"; : > "$T/breakrestore"; keys add-key; rc=$?; rm "$T/breakrestore"; chmod 700 "$T/kf"
+[[ $rc -ne 0 ]] && grep -q "could not be put back" "$T/out" && grep -q "Copy $T/bak/keys-" "$T/out" && ok "a failed put-back says so and names the copy" || bad "failed put-back rc=$rc"
 printf '{"version":1,"active":"x","keys":{"x":"%064d"}}' 0 > "$T/kf/keys.json"; cp "$T/kf/keys.json" "$T/before.json"
 keys add-key; [[ $? -ne 0 ]] && unchanged && ok "an unusable key file is refused" || bad "bad file accepted"
 # secure-folder: the key file is written anew; nothing else that has a name there is changed or followed

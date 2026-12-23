@@ -32,7 +32,7 @@ fi
 #   --keyfile=<path>             another key file than /etc/rivetit/keys.json
 #
 # The app is only asked, as the web user, which stored secrets it can open. Before each change the old file is copied to
-# /var/backups/rivetit/keys/ (root only, the newest 5 are kept). If the app cannot open a secret afterwards that it could
+# /var/backups/rivetit/keys/ (root only; the newest 5, and the newest one holding each removed key). If the app cannot open a secret afterwards that it could
 # open before, the old file is put back.
 # shellcheck source=./lib/common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"

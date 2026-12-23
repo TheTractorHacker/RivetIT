@@ -56,6 +56,16 @@ foreach ($service->inventory()['totals'] as $label => $n) {
         echo 'USE ', substr($label, 3), ' ', (int) $n, "\n";
     }
 }
+// which key wraps the vault's data key ("-": none). No line at all when it cannot be asked: the tool then retires nothing.
+try {
+    $column = $mysqli->query("SHOW COLUMNS FROM settings LIKE 'config_vault_dek_wrap'");
+    $result = $column && $column->num_rows > 0 ? $mysqli->query('SELECT config_vault_dek_wrap AS w FROM settings WHERE company_id = 1') : $column;
+    if ($column !== false && $result !== false) {
+        $wrap = $column->num_rows > 0 ? (string) ($result->fetch_assoc()['w'] ?? '') : '';
+        echo 'VAULT ', preg_match('/^v3:([A-Za-z0-9_.-]+):/', $wrap, $m) === 1 ? $m[1] : '-', "\n";
+    }
+} catch (Throwable) {
+}
 if ($state->ring->hasActive()) {
     try {
         $envelope = SettingsCrypto::vault()->envelope();
