@@ -58,6 +58,7 @@ if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETI
 fi
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 LOG_FILE="/var/log/itflow-update.log"
 
@@ -139,6 +140,11 @@ for p in json.load(open(sys.argv[1]))["packages"]:
     bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
     rm -rf "${stage}"
     [[ "${rc}" -ne 0 ]] || refresh_rmm_scripts "${core_ref}"
+    # The record the automatic refresh goes by: it then never steps back behind a copy refreshed by hand.
+    if [[ "${rc}" -eq 0 ]]; then
+        printf '%s\n' "${TRUST_COMMIT}" > "${RIVETIT_TRUSTED_DIR}/refresh.state" && chmod 0644 "${RIVETIT_TRUSTED_DIR}/refresh.state"
+        : > "${RIVETIT_TRUSTED_DIR}/refresh.done"
+    fi
     # IT-RT21: repair the units with the NEW installer in this same run (ensure_trusted_tooling above ran the old script of this process).
     if [[ "${rc}" -eq 0 ]]; then
         bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
@@ -309,6 +315,57 @@ determine_owner() {
     OWNER="$(stat -c '%U' "${APP_DIR}/scripts/update_cli.php")"
     [[ -n "${OWNER}" ]] || die "Could not determine the owner of ${APP_DIR}/scripts/update_cli.php via stat."
     info "scripts/update_cli.php is owned by '${OWNER}'; running update_cli.php and composer as that user (sudo -u ${OWNER})."
+    require_owner_code_protected "${APP_DIR}" "${OWNER}"
+}
+
+# update_cli.php loads config.php and code from the app folder. Run as root or as a sudo-capable account, whoever else can change one of
+# those files would act with that account's rights, so then the folders it loads code from, and everything in them, must belong to root or the
+# owner, be writable by no one else and hold no link (composer's own links in vendor/bin apart). Folders the app writes to (uploads, backups,
+# the audit anchor in config/) are not code. The usual install (everything owned by the unprivileged web user) is not affected.
+require_owner_code_protected() {
+    local app="$1" owner="$2" hit="" odd="" d
+    if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
+    local -a foreign=( '!' -user root '!' -user "${owner}" )
+    local -a linked=( -type l '!' -path '*/vendor/bin/*' )
+    local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
+    local -a alien=( '(' '(' "${foreign[@]}" ')' -o '(' "${linked[@]}" ')' ')' -print -quit )   # what no permission change can put right
+    local parent; parent="$(dirname -- "${app}")"
+    hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
+    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
+    local -a dirs=()
+    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD; do
+        [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
+    done
+    local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
+    # the app folder itself and the PHP and composer files at the top; config/ (not a link, its PHP files); then all of the code folders
+    _owner_scan() {   # _owner_scan <test array name>: the first hit, or nothing
+        local -n test="$1"
+        local out=""
+        out="$(find "${app}" "${top[@]}" "${test[@]}")" || return 1
+        [[ -n "${out}" || ! -L "${app}/config" ]] || out="${app}/config"
+        [[ -n "${out}" || ! -d "${app}/config" ]] || out="$(find "${app}/config" -name '*.php' "${test[@]}")" || return 1
+        [[ -n "${out}" || ${#dirs[@]} -eq 0 ]] || out="$(find "${dirs[@]}" "${test[@]}")" || return 1
+        printf '%s' "${out}"
+    }
+    hit="$(_owner_scan bad)" || die "Refusing to update: could not check the code in ${app}."
+    [[ -n "${hit}" ]] || return 0
+    local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
+    odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
+    if [[ -n "${odd}" ]]; then
+        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
+    fi
+    # What another account could write inside .git is not repaired in place: it may hold planted settings.
+    local -a code=() gitdirs=()
+    for d in "${dirs[@]}"; do if [[ "${d}" == "${app}/.git/"* ]]; then gitdirs+=("${d}"); else code+=("${d}"); fi; done
+    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm /022 -print -quit)" ]]; then
+        die "${why} Do not run git there or change its permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
+    fi
+    # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
+    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +" pre=""
+    [[ ${#code[@]} -eq 0 ]] || pre="sudo find $(printf '%q ' "${code[@]}")-xdev ${fix} && "   # never a find without a folder
+    fix="${pre}sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
+    [[ ! -d "${app}/config" ]] || fix+=" && sudo find $(printf '%q' "${app}/config") -xdev -name '*.php' '!' -type l -perm /022 -exec chmod go-w '{}' +"
+    die "${why} Only permissions are wrong in the code; this puts them right: ${fix}"
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
@@ -328,6 +385,7 @@ GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|
 # Reads the config as a plain file: no git runs.
 git_repo_guard() {
     local app="$1" owner="$2" p t u m key line
+    local repair="Do not change its owner or permissions by hand. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     for p in "${app}/.git" "${app}/.git/config"; do
         [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
         [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."
@@ -335,9 +393,9 @@ git_repo_guard() {
         if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
         else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
         read -r u m < <(stat -c '%U %a' -- "${p}")
-        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. Fix: sudo chown -R ${owner} '${app}/.git'."
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. ${repair}"
         if (( (8#${m} & 8#022) != 0 )); then
-            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. Fix: sudo chmod -R go-w '${app}/.git' && sudo chown -R ${owner} '${app}/.git' (or: sudo deploy/install-trusted-tooling.sh --fix-git-perms --app-dir='${app}'). See deploy/README.md."
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. ${repair}"
         fi
     done
     while IFS= read -r line; do

@@ -41,6 +41,9 @@ $ok(substr_count($c, 'rivetTicketTextHtml(') === 2 && substr_count($c, 'rivetTic
 $a = $src('agent/rmm_asset.php');
 $ok(!str_contains($a, "addslashes(\$link") && !str_contains($a, '${d.error') , 'asset page: script values and error text');
 
+$p = $src('includes/security_pages.php');
+$ok(str_contains($p, "'details' => rivetTicketTextHtml(") && str_contains($p, "'subject' => rivetTicketSubjectText("), 'the Security "Create ticket" button');
+
 echo "== event rule tickets\n";
 spl_autoload_register(function ($c) use ($root) { if (str_starts_with($c, 'ITFlow\\')) { $f = $root . '/src/' . str_replace('\\', '/', substr($c, 7)) . '.php'; if (is_file($f)) require $f; } });
 if (is_file("$root/vendor/autoload.php")) {

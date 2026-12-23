@@ -1053,6 +1053,19 @@ rivetit_extract_deploy_from_commit() {
     return 0
 }
 
+# rivetit_tools_lock: held (shared) by everything that uses the root-owned tools, so that auto-refresh-tooling.sh, which takes it exclusively,
+# never swaps them in the middle of a backup or restore. Nothing to lock on a server without the installed tools.
+rivetit_tools_lock() {
+    local d="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && d="${RIVETIT_TRUSTED_DIR}"
+    # root-only (0600): anyone who could open it could hold it and stop every backup. Every real caller is root.
+    [[ -f "${d}/tools.lock" && ! -L "${d}/tools.lock" && -r "${d}/tools.lock" ]] || return 0
+    exec {RIVETIT_TOOLS_LOCK_FD}<"${d}/tools.lock" || return 0
+    flock -s -w 900 "${RIVETIT_TOOLS_LOCK_FD}" || die "The root-owned tools are being refreshed; try again in a minute."
+    # update_cli.php and composer run through sudo: they must not inherit the lock either
+    sudo() { ( exec {RIVETIT_TOOLS_LOCK_FD}<&-; exec sudo "$@" ); }
+}
+
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
 # It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
 # run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the
@@ -1305,7 +1318,12 @@ as_app_user() {
         fi
         rm -f "${errf}"
         command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
-        runuser -u "${owner}" -- "$@"
+        if [[ -n "${RIVETIT_TOOLS_LOCK_FD:-}" ]]; then
+            # the application's code must not inherit the lock: it could keep it, and block every backup and refresh
+            ( exec {RIVETIT_TOOLS_LOCK_FD}<&-; exec runuser -u "${owner}" -- "$@" )
+        else
+            runuser -u "${owner}" -- "$@"
+        fi
         return
     fi
     "$@"
