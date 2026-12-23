@@ -373,147 +373,37 @@ if ($tablesResult) {
 }
 
 // Section: Database Structure Comparison
+// Against what a fully updated database of this release has. Not against db.sql: that is the starting snapshot setup updates from.
 $dbComparison = [];
+$schemaFile = __DIR__ . '/../includes/database_schema.php';
+$schema = is_file($schemaFile) ? require $schemaFile : null;
 
-// Path to the db.sql file
-$dbSqlFile = __DIR__ . '/../db.sql';
-
-if (file_exists($dbSqlFile)) {
-    // Read the db.sql file
-    $sqlContent = file_get_contents($dbSqlFile);
-
-    // Remove comments and empty lines
-    $lines = explode("\n", $sqlContent);
-    $sqlStatements = [];
-    $statement = '';
-
-    foreach ($lines as $line) {
-        // Remove single-line comments
-        $line = preg_replace('/--.*$/', '', $line);
-        $line = preg_replace('/\/\*.*?\*\//', '', $line);
-
-        // Skip empty lines
-        if (trim($line) == '') {
-            continue;
-        }
-
-        // Append line to the current statement
-        $statement .= $line . "\n";
-
-        // Check if the statement ends with a semicolon
-        if (preg_match('/;\s*$/', $line)) {
-            $sqlStatements[] = $statement;
-            $statement = '';
-        }
-    }
-
-    // Parse the CREATE TABLE statements
-    $sqlTables = [];
-
-    foreach ($sqlStatements as $sql) {
-        if (preg_match('/CREATE TABLE\s+`?([^` ]+)`?\s*\((.*)\)(.*?);/msi', $sql, $match)) {
-            $tableName = $match[1];
-            $columnsDefinition = $match[2];
-
-            // Extract column names and data types
-            $columns = [];
-            $columnLines = explode("\n", $columnsDefinition);
-            foreach ($columnLines as $line) {
-                $line = trim($line);
-                // Skip empty lines and lines that do not define columns
-                if ($line == '' || strpos($line, 'PRIMARY KEY') !== false || strpos($line, 'UNIQUE KEY') !== false || strpos($line, 'KEY') === 0 || strpos($line, 'CONSTRAINT') === 0 || strpos($line, ')') === 0) {
-                    continue;
-                }
-
-                // Remove trailing comma if present
-                $line = rtrim($line, ',');
-
-                // Match column definition
-                if (preg_match('/^`([^`]+)`\s+(.+)/', $line, $colMatch)) {
-                    $colName = $colMatch[1];
-                    $colDefinition = $colMatch[2];
-
-                    // Extract the data type from the column definition
-                    $tokens = preg_split('/\s+/', $colDefinition);
-                    $colType = $tokens[0];
-
-                    // Handle data types with parentheses (e.g., varchar(255), decimal(15,2))
-                    if (preg_match('/^([a-zA-Z]+)\(([^)]+)\)/', $colType, $typeMatch)) {
-                        $colType = $typeMatch[1] . '(' . $typeMatch[2] . ')';
-                    }
-
-                    $columns[$colName] = $colType;
-                }
-            }
-            $sqlTables[$tableName] = $columns;
-        }
-    }
-
-    // Compare the structures
-    foreach ($sqlTables as $tableName => $sqlColumns) {
+if (is_array($schema)) {
+    foreach ($schema as $tableName => $columns) {
         if (!isset($dbTables[$tableName])) {
-            $dbComparison[] = [
-                'name' => "Table `$tableName` missing in database",
-                'status' => 'Missing Table',
-            ];
+            $dbComparison[] = ['name' => "Table `$tableName` missing in database", 'status' => 'Missing Table'];
             continue;
         }
-
-        // Compare columns
-        $dbColumns = $dbTables[$tableName];
-        foreach ($sqlColumns as $colName => $colType) {
-            if (!isset($dbColumns[$colName])) {
-                $dbComparison[] = [
-                    'name' => "Column `$colName` missing in table `$tableName`",
-                    'status' => 'Missing Column',
-                ];
-            } else {
-                // Normalize data types for comparison
-                $sqlColType = strtolower($colType);
-                $dbColType = strtolower($dbColumns[$colName]);
-
-                // Remove attributes and constraints
-                $sqlColType = preg_replace('/\s+.*$/', '', $sqlColType);
-                $dbColType = preg_replace('/\s+.*$/', '', $dbColType);
-
-                // Remove additional attributes like unsigned, zerofill, etc.
-                $sqlColType = preg_replace('/\s+unsigned|\s+zerofill|\s+binary/', '', $sqlColType);
-                $dbColType = preg_replace('/\s+unsigned|\s+zerofill|\s+binary/', '', $dbColType);
-
-                if ($sqlColType != $dbColType) {
-                    $dbComparison[] = [
-                        'name' => "Data type mismatch for `$colName` in table `$tableName`",
-                        'status' => "Expected: $colType, Found: {$dbColumns[$colName]}",
-                    ];
-                }
+        foreach ($columns as $colName => $colType) {
+            if (!isset($dbTables[$tableName][$colName])) {
+                $dbComparison[] = ['name' => "Column `$colName` missing in table `$tableName`", 'status' => 'Missing Column'];
+            } elseif (strcasecmp($colType, $dbTables[$tableName][$colName]) !== 0) {
+                $dbComparison[] = ['name' => "Data type mismatch for `$colName` in table `$tableName`", 'status' => "Expected: $colType, Found: {$dbTables[$tableName][$colName]}"];
             }
         }
-
-        // Check for extra columns in the database that are not in the SQL file
-        foreach ($dbColumns as $colName => $colType) {
-            if (!isset($sqlColumns[$colName])) {
-                $dbComparison[] = [
-                    'name' => "Extra column `$colName` in table `$tableName` not present in db.sql",
-                    'status' => 'Extra Column',
-                ];
+        foreach (array_keys($dbTables[$tableName]) as $colName) {
+            if (!isset($columns[$colName])) {
+                $dbComparison[] = ['name' => "Extra column `$colName` in table `$tableName`, not part of this release", 'status' => 'Extra Column'];
             }
         }
     }
-
-    // Check for tables in the database not present in the db.sql file
-    foreach ($dbTables as $tableName => $dbColumns) {
-        if (!isset($sqlTables[$tableName])) {
-            $dbComparison[] = [
-                'name' => "Extra table `$tableName` in database not present in db.sql",
-                'status' => 'Extra Table',
-            ];
+    foreach (array_keys($dbTables) as $tableName) {
+        if (!isset($schema[$tableName])) {
+            $dbComparison[] = ['name' => "Extra table `$tableName`, not part of this release", 'status' => 'Extra Table'];
         }
     }
 } else {
-    $dbComparison[] = [
-        'name' => 'db.sql file not found',
-        'status' => 'File Missing',
-    ];
+    $dbComparison[] = ['name' => 'includes/database_schema.php not found', 'status' => 'File Missing'];
 }
 
 $mysqli->close();
@@ -748,7 +638,7 @@ $mysqli->close();
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="3">No discrepancies found between the database and db.sql file.</td>
+                            <td colspan="3">The database has the tables and columns of this release.</td>
                         </tr>
                     <?php endif; ?>
                 </tbody>
