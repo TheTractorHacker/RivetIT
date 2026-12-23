@@ -20,7 +20,7 @@ function rivetSecAppsData(array $ctx, int $clientId): array
     $client = $clientId > 0 ? ['client_id' => (string) $clientId] : [];
 
     if (!rivetRmmFeatureOn('patching', $ctx['mysqli'])) {
-        $out['notes'][] = 'System updates are not listed: patch management is switched off.';
+        $out['notes']['patch-management'] = 'System updates are not listed: patch management is switched off.';
     } else {
         ++$out['sources'];
         $r = rivetRmmPatApi($ctx, 'GET', ['patches'], ['status' => 'available', 'limit' => '500'] + $client);
@@ -40,8 +40,12 @@ function rivetSecAppsData(array $ctx, int $clientId): array
     }
 
     if (!rivetRmmFeatureOn('vulnerability_scan', $ctx['mysqli'])) {
-        $out['notes'][] = 'Vulnerable applications are not listed: vulnerability scanning is switched off.';
+        $out['notes']['vulnerability-scanning'] = 'Vulnerable applications are not listed: vulnerability scanning is switched off.';
     } else {
+        require_once __DIR__ . '/rmm_vuln_admin.php';
+        if (!rivetVulnHasWindowsList($ctx['mysqli'])) {
+            $out['notes']['vulnerability-scanning'] = 'Windows applications are not checked for known problems: no Windows advisory list has been imported. Linux packages are checked.';
+        }
         ++$out['sources'];
         $r = rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], 'GET', ['vulnerabilities'], ['limit' => '100'] + $client);
         if (!$r['ok']) {
@@ -184,8 +188,8 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
     foreach ($data['errors'] as $e) {
         $o .= rivetSecAlert($e);
     }
-    foreach ($data['notes'] as $n) {
-        $o .= '<div class="alert alert-info py-2" role="status">' . rmmH($n) . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php">Endpoint agent settings</a>' : '') . '</div>';
+    foreach ($data['notes'] as $anchor => $n) {
+        $o .= '<div class="alert alert-info py-2" role="status">' . rmmH($n) . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php#' . rmmH($anchor) . '">Endpoint agent settings</a>' : '') . '</div>';
     }
     ['rows' => $rows, 'all' => $all, 'computers' => $computers] = rivetSecAppsBuild($ctx, $clients, $clientId, $data);
     $atleast = $computers['cut'] !== [] ? 'at least ' : '';
