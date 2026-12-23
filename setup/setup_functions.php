@@ -1350,9 +1350,104 @@ if (!function_exists('setupUploadsTargetProblem')) {
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)) as $node) {
             $bytes += $node->getSize();
         }
+        // Folders that stay (they hold a guard of the server's own) and folders the guard files are written into cannot become files.
+        $folders = [];
+        foreach (RIVET_UPLOAD_FOLDERS as $folder) {
+            $folders[$folder] = true;
+        }
+        foreach ($walk as $node) {
+            if ($node->isFile() && setupKeepUploadGuard($node->getPathname(), $uploadDir)) {
+                for ($dir = dirname($node->getPathname()); strlen($dir) > strlen($uploadDir); $dir = dirname($dir)) {
+                    $folders[substr($dir, strlen($uploadDir) + 1)] = true;
+                }
+            }
+        }
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)) as $node) {
+            $rel = substr($node->getPathname(), strlen(rtrim($stageDir, '/')) + 1);
+            if (!$node->isDir() && isset($folders[$rel])) {
+                return 'a file in the backup has the name of a folder the server keeps: uploads/' . rivetUploadPrintable($rel);
+            }
+        }
         $free = @disk_free_space($uploadDir);
 
         return $free !== false && $free < $bytes + 64 * 1024 * 1024 ? 'there is not enough free disk space for the uploaded files' : null;
+    }
+}
+
+if (!function_exists('setupPublishUploads')) {
+    /**
+     * Empties $uploadDir except the server's guard files and copies the staged files in. Guard files are written before anything is copied,
+     * and nothing goes into a private folder that does not hold its deny-all file. A failure does not stop the rest.
+     *
+     * @return list<string> what could not be put back (empty when everything is)
+     */
+    function setupPublishUploads(string $stageDir, string $uploadDir, array $guards, ?callable $copy = null): array {
+        $copy ??= static fn (string $from, string $to): bool => @copy($from, $to);
+        $uploadDir = rtrim($uploadDir, '/');
+        $stageDir = rtrim((string) realpath($stageDir), '/');
+        $failed = [];
+        $ownHtaccess = is_file("$uploadDir/.htaccess") && !is_link("$uploadDir/.htaccess") ? file_get_contents("$uploadDir/.htaccess") : false;
+        unset($guards['.htaccess']);   // uploads/.htaccess is never taken from a backup
+        $writeGuards = static function () use ($uploadDir, $guards, $ownHtaccess, &$failed): void {
+            try {
+                rivetUploadWriteGuards($uploadDir, $guards);
+                if ($ownHtaccess !== false && @file_put_contents("$uploadDir/.htaccess", $ownHtaccess) !== strlen($ownHtaccess)) {
+                    $failed['uploads/.htaccess'] = true;
+                }
+            } catch (Throwable $e) {
+                error_log('RivetIT setup restore: ' . $e->getMessage());
+                $failed['guard files (' . rivetUploadPrintable($e->getMessage()) . ')'] = true;
+            }
+        };
+        $denied = static function (string $dir): bool {
+            $file = "$dir/.htaccess";
+            if (!is_file($file) || !str_contains((string) file_get_contents($file), 'Require all denied')) {
+                @file_put_contents($file, RIVET_UPLOAD_PRIVATE_HTACCESS);
+            }
+            clearstatcache();
+
+            return is_file($file) && str_contains((string) file_get_contents($file), 'Require all denied');
+        };
+
+        if (!is_dir($uploadDir)) {
+            @mkdir($uploadDir, 0750, true);
+        } else {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+                if ($item->isDir() && !$item->isLink()) {
+                    @rmdir($item->getPathname());
+                } elseif (!setupKeepUploadGuard($item->getPathname(), $uploadDir)) {
+                    @unlink($item->getPathname());
+                }
+            }
+        }
+        if (is_dir($uploadDir)) {
+            $writeGuards();
+        }
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $node) {
+            if ($node->isLink()) continue;
+            $rel = substr($node->getPathname(), strlen($stageDir) + 1);
+            $dest = "$uploadDir/$rel";
+            $private = preg_match(RIVET_UPLOAD_PRIVATE, $node->isDir() ? "$rel/" : $rel) === 1;
+            if ($node->isDir()) {
+                if ((is_dir($dest) || @mkdir($dest, 0750, true)) && $private) $denied($dest);
+                continue;
+            }
+            if ((!is_dir(dirname($dest)) && !@mkdir(dirname($dest), 0750, true)) || ($private && !$denied(dirname($dest)))) {
+                $failed["uploads/$rel"] = true;
+                continue;
+            }
+            if (!$copy($node->getPathname(), $dest)) {
+                @unlink($dest);   // no half-written file stays
+                $failed["uploads/$rel"] = true;
+                continue;
+            }
+            @chmod($dest, 0640);
+        }
+        if (is_dir($uploadDir)) {
+            $writeGuards();
+        }
+
+        return array_map(static fn ($path): string => rivetUploadPrintable((string) $path), array_keys($failed));
     }
 }
 
