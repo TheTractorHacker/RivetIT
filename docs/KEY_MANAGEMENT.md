@@ -39,73 +39,11 @@ Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.
 
 If the page says the key file **cannot be used**, no key is missing: give the file back its owner (`root`), group (the web server's) and mode `0640`, in a folder the web server can enter.
 
-**Keep every older copy of the key file.** The key is in one of these: your copy off the server; `/etc/rivetit/keys.json.bak-<n>`, which the key panel and `keys_cli.php` write before every change; `keys.json.pre-restore-<time>`, which a restore writes. To see which copy holds key `k1`: `sudo sh -c 'grep -l "\"k1\"" /etc/rivetit/keys.json.*'`
+**The repair comes with the key tool (next update). Keep every keys.json.bak file until then, and don't change keys.**
 
-**Put the key back** (on the server, as root). Change the values on the first line: the key file, the older copy, the key id from the message, the app folder and the web server's user. Before anything is written, the key from the copy has to open a value sealed with that id (the app does that check as the web server's user; nothing from the app folder runs as root). If no stored value uses the id, add the key's fingerprint as a sixth value: the script adds the key only if it matches (the in-app backup's manifest lists the fingerprints under `keyring`).
-
-<!-- repair-script -->
-```bash
-sudo python3 -I - /etc/rivetit/keys.json /root/keys-copy.json k1 /var/www/rivetit www-data <<'REPAIR'
-import base64, hashlib, json, os, subprocess, sys, tempfile, time
-now, old, kid, app, web = sys.argv[1:6]
-want = sys.argv[6] if len(sys.argv) > 6 else None
-
-def read(path):
-    try:
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f:
-            data = f.read(65536)
-        return data, json.loads(data)
-    except (OSError, ValueError) as e:
-        sys.exit('%s cannot be read as a key file (%s). Nothing was changed.' % (path, e))
-
-data, ring = read(now)
-source = read(old)[1]
-if kid in ring['keys']:
-    print('Key %s is already in the key file. Nothing to do.' % kid)
-    sys.exit(0)
-if kid not in source['keys']:
-    sys.exit('Key %s is not in %s. Nothing was changed.' % (kid, old))
-entry = source['keys'][kid]
-text = (entry['key'] if isinstance(entry, dict) else entry).strip()
-raw = base64.b64decode(text[7:]) if text.startswith('base64:') else bytes.fromhex(text)
-
-probe = ['php', os.path.join(app, 'scripts', 'key_probe.php'), kid]
-if os.geteuid() == 0:
-    probe = ['runuser', '-u', web, '--'] + probe
-r = subprocess.run(probe, input=raw.hex().encode(), stdout=subprocess.PIPE, start_new_session=True,
-                   env={'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'C'}, cwd='/', timeout=300)
-answer = r.stdout.decode('ascii', 'replace').split()
-if r.returncode != 0 or len(answer) != 4 or answer[0] != 'TRIED':
-    sys.exit('The app could not check the key. Nothing was changed.')
-tried, opened = int(answer[1]), int(answer[3])
-if tried and not opened:
-    sys.exit('This is not the key: it opens none of the %d values sealed with %s. Try another copy. Nothing was changed.' % (tried, kid))
-if not tried:
-    mine = hashlib.sha256(b'rivetit-settings-key-fingerprint|v1|' + raw.hex().encode()).hexdigest()[:16]
-    if want != mine:
-        sys.exit('No stored value uses %s, so the key cannot be tried. Give its fingerprint as the sixth value; this copy has %s. Nothing was changed.' % (kid, mine))
-
-ring['keys'][kid] = entry
-info = os.stat(now)
-bfd, kept = tempfile.mkstemp(prefix=os.path.basename(now) + '.before-repair-' + time.strftime('%Y%m%d-%H%M%S-'), dir=os.path.dirname(now))
-with os.fdopen(bfd, 'wb') as f:
-    f.write(data)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(now))
-with os.fdopen(fd, 'w') as f:
-    if os.geteuid() == 0:
-        os.fchown(f.fileno(), info.st_uid, info.st_gid)
-    os.fchmod(f.fileno(), 0o640)
-    f.write(json.dumps(ring, indent=4) + '\n')
-    f.flush()
-    os.fsync(f.fileno())
-os.rename(tmp, now)
-print('Key %s is back (it opened %d of %d values tried). The file as it was: %s' % (kid, opened, tried, kept))
-REPAIR
-```
+The missing key is in an older copy of the file: your copy off the server; `/etc/rivetit/keys.json.bak-<n>`, which the key panel and `keys_cli.php` write before every change; or `keys.json.pre-restore-<time>`, which a restore writes.
 
 An old database dump still needs the key it was written with: after retiring a key, keep a copy of the old key file as long as your oldest backup.
-
-Then reload Administration > Security: the message is gone. Run `php scripts/rewrap_cli.php --dry-run` as the web server's user: it must report 0 failed. Then run the rewrap until it moves nothing, and only then retire a key. Save the key file off the server again, and delete the `.before-repair-...` file.
 
 ## Credential vault v3 (flag off by default)
 

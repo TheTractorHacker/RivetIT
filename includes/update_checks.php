@@ -338,7 +338,7 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
 function trustedToolingAutoStatus(string $toolDir): ?array
 {
     $raw = is_readable("$toolDir/refresh.status") ? (string) file_get_contents("$toolDir/refresh.status", false, null, 0, 4000) : '';
-    if (preg_match('/^state=(ok|ahead|failed)\nsince=(\d+)\nchecked=(\d+)\ndetail=([^\n]*)$/m', $raw, $m) !== 1) {
+    if (preg_match('/^state=(ok|ahead|failed|incomplete)\nsince=(\d+)\nchecked=(\d+)\ndetail=([^\n]*)$/m', $raw, $m) !== 1) {
         return null;
     }
 

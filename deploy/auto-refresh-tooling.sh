@@ -11,7 +11,8 @@
 set -euo pipefail
 # root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
 if [ "$(id -u)" -eq 0 ]; then
-    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
         read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
         [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
         (( (8#${_m} & 2) == 0 )) || _ok=0
@@ -43,7 +44,7 @@ fi
 [[ "${EUID}" -eq 0 || "${TEST}" -eq 1 ]] || { echo "Run as root." >&2; exit 1; }
 CONF="${DEST}/refresh.conf"; STATE="${DEST}/refresh.state"; STATUS="${DEST}/refresh.status"; OFF="${DEST}/refresh.off"
 SWAP_WAIT=60; ENABLE_WAIT=900; [[ "${TEST}" -eq 0 ]] || { SWAP_WAIT=1; ENABLE_WAIT=2; }
-CORE="${DEST}/refresh.core"; DONE="${DEST}/refresh.done"; MIRROR="${DEST}/refresh-repo"
+CORE="${DEST}/refresh.core"; DONE="${DEST}/refresh.done"; MIRROR="${DEST}/refresh-repo"; FILES="${DEST}/refresh.files"
 UNIT="rivetit-tooling-refresh"
 
 MODE=run; APP_ARG=""; CHANNEL_ARG=""; ACCEPT_APP=0
@@ -54,10 +55,23 @@ for a in "$@"; do case "$a" in
     -h|--help) sed -n 2,12p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;;
 esac; done
 
+# incomplete <commit>: is a file missing that this version brings along? The list is written from the commit at install time; a list made
+# for another version or by a refresher that knew other sources does not count. Older refreshers wrote none and could leave files out.
+incomplete() {
+    local f
+    [[ -f "${FILES}" && "$(head -n 1 "${FILES}")" == "$1 ${RIVETIT_TOOL_SOURCES[*]}" ]] || return 0
+    while IFS= read -r f; do [[ -f "${DEST}/${f}" ]] || return 0; done < <(tail -n +2 "${FILES}")
+    return 1
+}
+
 if [[ "${MODE}" == "status" ]]; then
     if [[ -f "${OFF}" || ! -f "${CONF}" ]]; then echo "Automatic refresh is off."; else cat "${CONF}"; fi
     [[ ! -f "${STATE}" ]] || echo "installed=$(cat "${STATE}")"
-    [[ ! -f "${STATUS}" ]] || cat "${STATUS}"
+    if [[ -f "${STATE}" && -f "${CONF}" && ! -f "${OFF}" ]] && incomplete "$(cat "${STATE}")"; then
+        echo "state=incomplete"; [[ ! -f "${STATUS}" ]] || grep -v '^state=' "${STATUS}"
+    else
+        [[ ! -f "${STATUS}" ]] || cat "${STATUS}"
+    fi
     exit 0
 fi
 
@@ -134,7 +148,7 @@ fi
 WORK="$(mktemp -d "${DEST}/refresh.XXXXXX")"; chmod 700 "${WORK}"
 DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0; HELD=0
 # A failed --enable leaves tools, records, settings and units exactly as they were.
-saved=("${STATE}" "${CORE}" "${DONE}" "${CONF}" "${STATUS}" "${OFF}" "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer")
+saved=("${STATE}" "${CORE}" "${DONE}" "${FILES}" "${CONF}" "${STATUS}" "${OFF}" "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer")
 rollback() {
     local i f r
     # Never replace deploy/ while a backup or restore may be running it.
@@ -174,14 +188,15 @@ HINT="$(head -c 80 "${WORK}/hint" 2>/dev/null | head -n 1)"
 
 G=(env -i "PATH=${PATH}" "HOME=${WORK}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C
    git -c core.hooksPath=/dev/null -c protocol.allow=never -c protocol.https.allow=always -c transfer.fsckObjects=true -c fetch.fsckObjects=true
-   -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+   -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60
+   -c gc.autoDetach=false -c maintenance.autoDetach=false)   # git's housekeeping must not live on with the refresh lock
 # Test hook only (never as root): the fixed address is served from a local folder.
 if [[ "${TEST}" -eq 1 && -n "${RIVETIT_REFRESH_TEST_REPO:-}" ]]; then
     G+=(-c protocol.file.allow=always -c "url.${RIVETIT_REFRESH_TEST_REPO}.insteadOf=${UPSTREAM}")
 fi
 
 # (a copy installed by an older refresher has no src/Ops yet: fetch once more)
-if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" || ! -d "${DEST}/src/Ops" ]]; then
+if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]] || incomplete "${INSTALLED}"; then
     [[ -d "${MIRROR}" ]] || "${G[@]}" init -q --bare --template= "${MIRROR}" >/dev/null 2>&1 || refuse "could not create ${MIRROR}"
     timeout 900 "${G[@]}" --git-dir="${MIRROR}" fetch -q --no-tags --no-recurse-submodules --force "${UPSTREAM}" "refs/heads/${CHANNEL}:refs/heads/${CHANNEL}" >"${WORK}/fetch.log" 2>&1 \
         || refuse "GitHub could not be reached: $(tail -n 1 "${WORK}/fetch.log" | cut -c1-200)"
@@ -196,7 +211,8 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" || ! -d "${DEST}/src/
         if ! contains "${INSTALLED}" "${HINT}"; then
             [[ "${MODE}" != "enable" ]] || refuse "the app is on an older version (${HINT}) than the tools installed (${INSTALLED}); update the app first"
             # the app was rolled back: newer tools stay, and that is no fault
-            write_status ahead "the tools are newer than the app (installed ${INSTALLED})"; exit 0
+            if ! incomplete "${INSTALLED}"; then write_status ahead "the tools are newer than the app (installed ${INSTALLED})"; exit 0; fi
+            HINT="${INSTALLED}"   # complete the newer tools; they never go back
         fi
     fi
 
@@ -260,9 +276,17 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" || ! -d "${DEST}/src/
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == "rivet/rivet-core": print(p["source"]["reference"])' 2>/dev/null || true)"
     record "${CORE}" "${core_ref}"
+    { printf '%s %s\n' "${HINT}" "${RIVETIT_TOOL_SOURCES[*]}"
+      (cd "${WORK}/x" && find deploy -type f ! -path 'deploy/stress/*' ! -name '*.md')
+      printf '%s\n' ${extra[@]+"${extra[@]}"} | sed '/^$/d'; } > "${WORK}/files"
+    record "${FILES}" "$(cat "${WORK}/files")"
     record "${STATE}" "${HINT}"
     record "${DONE}" ""
     INSTALLED="${HINT}"
+    if incomplete "${INSTALLED}"; then
+        [[ "${MODE}" == "enable" ]] || write_status incomplete "files of ${INSTALLED} are missing from ${DEST}"
+        echo "Not finished: files of ${INSTALLED} are missing from ${DEST}." >&2; exit 1
+    fi
     flock -u "${TOOLS}"; HELD=0
 
     if [[ "${MODE}" == "enable" ]]; then

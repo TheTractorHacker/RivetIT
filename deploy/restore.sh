@@ -2,7 +2,8 @@
 set -euo pipefail
 # root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
 if [ "$(id -u)" -eq 0 ]; then
-    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
         read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
         [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
         (( (8#${_m} & 2) == 0 )) || _ok=0
@@ -433,7 +434,7 @@ main() {
     restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
     restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
-    restore_uploads
+    # the keys first: a copy of the uploads that fails must not leave the database without them
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then
         install_key_file "${KEY_FILE_RESTORE}" "${KEY_FILE_DEST}"
@@ -441,8 +442,11 @@ main() {
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
     restore_postgres
+    # last: the database, the keys and everything else are in place whatever happens to the files
+    restore_uploads
 
     rivetit_report_skipped_uploads
+    rivetit_report_kept_htaccess "${APP_DIR}"
     [[ -z "${OBJECT_PROBLEMS}" ]] \
         || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
