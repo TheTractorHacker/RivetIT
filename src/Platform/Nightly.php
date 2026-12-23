@@ -47,7 +47,7 @@ final class Nightly
         }
         PlatformSettings::set($db, 'nightly_last_run', $today);
 
-        foreach (['audit_chain' => 'verifyAuditChain', 'document_reviews' => 'documentReviews', 'stale_assets' => 'staleAssets', 'orphan_links' => 'orphanLinks'] as $key => $method) {
+        foreach (['sealed_keys' => 'checkSealedKeys', 'audit_chain' => 'verifyAuditChain', 'document_reviews' => 'documentReviews', 'stale_assets' => 'staleAssets', 'orphan_links' => 'orphanLinks'] as $key => $method) {
             try {
                 $out[$key] = self::$method($db);
             } catch (\Throwable $e) {
@@ -59,6 +59,32 @@ final class Nightly
         }
 
         return $out;
+    }
+
+    /** Stored secrets that name a key the key file no longer holds cannot be opened: say so while an older copy of the file may still exist. @return array<string,int> */
+    public static function checkSealedKeys(\mysqli $db): array
+    {
+        $missing = (new \ITFlow\Crypto\RewrapService($db))->missingKeys();
+        $state = \ITFlow\Crypto\KeyStore::load();
+        // A key file that cannot be read (or is not there) is not a removed key: nothing in it or in the database is to be repaired.
+        if ($state->source === 'file-error' || ($state->source !== 'file' && $missing !== [])) {
+            RecoveryAlerts::raise($db, 'crypto.key_file', 'The key file cannot be used',
+                ($state->error ?? 'The key file ' . (string) $state->path . ' is not there.') . ' The web server must be able to read it: owner root, group of the web server, mode 0640, '
+                . 'in a folder it can enter. Put the file or its permissions back; do not repair or retire keys for this.', 'crypto.key_missing', ['path' => (string) $state->path], '/admin/settings_security.php');
+
+            return $missing;
+        }
+        RecoveryAlerts::clear($db, 'crypto.key_file');
+        if ($missing === []) {
+            RecoveryAlerts::clear($db, 'crypto.key_missing');
+
+            return [];
+        }
+        RecoveryAlerts::raise($db, 'crypto.key_missing', 'Stored secrets cannot be opened: a key is missing',
+            array_sum($missing) . ' stored value(s) are sealed with a key that is not in the key file (' . implode(', ', array_keys($missing)) . '). Keep every older copy of the key file and put the key back '
+            . 'with deploy/keys.sh restore-key: docs/KEY_MANAGEMENT.md, "Repairing a removed key".', 'crypto.key_missing', ['kids' => array_keys($missing), 'values' => array_sum($missing)], '/admin/settings_security.php');
+
+        return $missing;
     }
 
     /** @return array<string,mixed> */

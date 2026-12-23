@@ -50,6 +50,7 @@ tests/deploy_auto_refresh.sh
 tests/deploy_group_write.sh
 tests/deploy_no_root_from_app.sh
 tests/deploy_lock_handles.sh
+tests/deploy_key_tool.sh
 tests/deploy_update_owner.sh
 tests/deploy_uploads_swap.sh
 tests/deploy_update_owner_includes.php
@@ -572,6 +573,7 @@ tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
+tests/unreadable_values_kept.php
 tests/security_login_http.php
 tests/security_mfa.php
 tests/security_passwords.php

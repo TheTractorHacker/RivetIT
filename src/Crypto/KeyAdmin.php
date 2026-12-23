@@ -73,7 +73,7 @@ final class KeyAdmin
         }
         $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
         $dir = dirname($path);
-        $howTo = 'Create it by hand: sudo php ' . dirname(__DIR__, 2) . '/scripts/keys_cli.php generate --path=' . $path . ' (then chown root:www-data and chmod 0640). This runs application code as root: only with an app folder you trust.';
+        $howTo = 'Create it on the server: sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=' . dirname(__DIR__, 2) . ' --keyfile=' . $path . ' generate';
         try {
             if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
                 return ['status' => 'failed', 'message' => 'Could not create ' . $dir . ' (needs root). The config.php key is used for now. ' . $howTo, 'path' => $path];
@@ -167,10 +167,14 @@ final class KeyAdmin
         }
         try {
             $column = $db->query("SHOW COLUMNS FROM settings LIKE 'config_vault_dek_wrap'");
-            $row = $column && $column->num_rows > 0 ? $db->query('SELECT config_vault_dek_wrap AS w FROM settings WHERE company_id = 1')->fetch_assoc() : null;
+            $result = $column && $column->num_rows > 0 ? $db->query('SELECT config_vault_dek_wrap AS w FROM settings WHERE company_id = 1') : $column;
         } catch (\Throwable) {
+            $result = false;
+        }
+        if ($result === false) {   // a query that fails quietly (mysqli_report off) is no answer either
             throw new \RuntimeException('The vault key could not be checked in the database; nothing was retired.');
         }
+        $row = $column->num_rows > 0 ? $result->fetch_assoc() : null;
         if (str_starts_with((string) ($row['w'] ?? ''), 'v3:' . $kid . ':')) {
             throw new \RuntimeException('The credential vault\'s data key is sealed with key "' . $kid . '"; run the rewrap until it reports 0 rewrapped, then retire it.');
         }
@@ -222,10 +226,10 @@ final class KeyAdmin
     {
         $state = KeyStore::load();
         if ($state->source !== 'file') {
-            throw new \RuntimeException($state->source === 'file-error' ? (string) $state->error : 'There is no key file yet; create it first (php scripts/keys_cli.php generate).');
+            throw new \RuntimeException($state->source === 'file-error' ? (string) $state->error : 'There is no key file yet; create it first (deploy/keys.sh generate, docs/KEY_MANAGEMENT.md).');
         }
         if ($state->path === null || !is_writable(dirname($state->path))) {
-            throw new \RuntimeException('The directory of the key file is not writable by this user; run scripts/keys_cli.php as the file owner (root) instead.');
+            throw new \RuntimeException('The directory of the key file is not writable by this user; use deploy/keys.sh on the server instead (docs/KEY_MANAGEMENT.md).');
         }
 
         return $state;

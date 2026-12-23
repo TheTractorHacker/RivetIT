@@ -6,6 +6,10 @@ continues unchanged.
 
 ## [Unreleased]
 - **Backup and restore: stricter file handling.** A linked `backups/` folder is refused before anything is written (use a bind mount, or `--dest`). A backup without `uploads/` now shows as a problem in the off-site status and fails the restore drill. A restore stops before anything changes when the web server account cannot read something in `uploads/`. A database-only restore goes on when its safety backup ends with exit code 7. The `.htaccess` guard files stay in place while a command-line restore replaces `uploads/`.
+- **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
+- **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says what to keep until it can be repaired. If you have ever retired a key, look at that page after updating.
+- **Encryption keys:** new server tool `deploy/keys.sh` creates, adds, activates and retires keys without running application code as root. It keeps a copy of the previous file, puts it back if the app can no longer open a stored secret, and prints no key.
+- **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and `deploy/keys.sh restore-key` puts it back from an older copy of the key file. If you have ever retired a key, look at that page after updating.
 - **Automatic tool refresh:** a copy of the tools with a file missing is completed on the next run, also when the version is unchanged, and `--status` says `incomplete` until then. The server tools also check who owns their `lib/` folder before running as root.
 - **A linked `uploads` folder:** `deploy/restore.sh` and `deploy/restore_admin_zip.sh` now refuse one before anything changes, and `deploy/backup.sh` leaves its files out and reports the backup as failed (the database is still in it). To keep uploads on another disk, use a bind mount: see "Uploads on another disk" in deploy/README.md. The restore scripts now write the files as the web server account. A customised `uploads/.htaccess` stays as it is when the disk fills during a restore in the setup page; a command-line restore replaces it, keeps the old file beside its log and names it at the end. The restored files replace the old content of `uploads/`; a folder of another account inside it, or an immutable file, stops the restore before anything changes (deploy/README.md, "When uploads cannot be replaced"). `deploy/backup.sh` ends with exit code 7 when the archive holds no `uploads/`, and `deploy/update.sh` goes on with a warning for that code.
 - **Encryption keys:** the rewrap and the per-key use count now cover every value sealed under the key file. Run the rewrap again before retiring an old key.
@@ -28,6 +32,13 @@ continues unchanged.
 - **Restore tools:** updating from the browser now records the database as this installation's own; refreshing the root-owned tools works on a standard install; commands shown to administrators no longer run scripts from the web folder.
 - **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
+
+### Before you update
+- **Update the server first, then the agents.** Run **Update Database**; the Security tables change. On a server set up by the installer, check first that the database user may create views (CREATE VIEW).
+- **Wazuh 5.0.0 or newer is required.** An older manager is shown as down.
+- **Existing Wazuh links and their findings are hidden until a sync** (Administration > Security connections > Sync now, or the scheduled one). Computers with the same name in two departments are not matched by name: link those by hand with the agent id from Wazuh.
+- **ClamAV findings recorded before this update read "unverified"** until an updated agent scans again, and quarantine needs the updated agent.
+- **Security configuration profiles are per department for now:** one profile does not cover the whole company.
 
 ### Fixed
 - When an update refuses the app's `.git` folder, RivetIT no longer suggests owner or permission changes; docs/DEPLOYMENT.md says what to do.
@@ -56,12 +67,16 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Wazuh: hidden and waiting links show the agent the manager lists now next to the stored name, and can be linked by hand. After a rebuild, computers with the same name in two departments need that.
+- Security configuration profiles are per department for now: one profile does not cover the whole company. Wazuh needs version 5.0.0 or newer. Hidden findings are not listed under Threat detections.
+- Security: findings show whether a ClamAV detection is confirmed and why quarantine is not offered; publishing a configuration is bound to the draft you reviewed, and the button says when it also approves.
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
+- Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.
 - Adding a task on a ticket comes back to the task list; the By department report counts only departments; icon-only row buttons have a name for screen readers.
 - Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
 - Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
 - E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
-- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
 - Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.
@@ -121,11 +136,8 @@ continues unchanged.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.
 - My dashboard on a phone starts with what needs you now (my overdue and due today, unassigned, new alerts, SLAs about to break); long lists show five with Show all, and empty panels take one line.
 - For a technician limited to some departments, a license of another department on an asset is no longer a link that ends in "not found", and tickets without a department have no empty department link.
-- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
-- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 - Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
 - The Tickets list shows the SLA badge and the Merged label again.
-- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
 - Ticket page: one attachment query instead of one per reply, and much less HTML on a long ticket.

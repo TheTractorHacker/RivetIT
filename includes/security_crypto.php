@@ -25,6 +25,15 @@ if (!function_exists('secIsWrapped')) {
         return $stored !== null && (str_starts_with($stored, 'v3:') || str_starts_with($stored, 'ENC2:') || str_starts_with($stored, 'ENC:'));
     }
 
+    /**
+     * A stored value that is there but cannot be opened (its key is missing, or it is damaged). A form shows it as such, and saving an empty
+     * field keeps it as it is: the value may open again once the key is back.
+     */
+    function secUnreadable(?string $stored): bool
+    {
+        return $stored !== null && $stored !== '' && decryptSetting($stored) === '';
+    }
+
     /** True when a settings key is configured, so wrapping is possible. */
     function secSettingsKeyAvailable(): bool
     {
@@ -37,7 +46,10 @@ if (!function_exists('secIsWrapped')) {
      */
     function secWrapIfPlain(string $value): string
     {
-        if ($value === '' || secIsWrapped($value)) {
+        // typed text that only looks sealed with v3 (no key of that id) is a value like any other
+        $kid = str_starts_with($value, 'v3:') ? \RivetCore\Crypto\Envelope::kidOf($value) : null;
+        $lookalike = str_starts_with($value, 'v3:') && ($kid === null || !\ITFlow\Crypto\KeyStore::load()->ring->has($kid));
+        if ($value === '' || (secIsWrapped($value) && !$lookalike)) {
             return $value;
         }
 
