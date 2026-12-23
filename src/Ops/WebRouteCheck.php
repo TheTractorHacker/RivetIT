@@ -106,6 +106,11 @@ final class WebRouteCheck
     /** How to bring the routes up to date: nothing applies them by itself, so first see the change, then apply exactly that change. */
     public function steps(): string
     {
+        if ($this->command() === '') {
+            return 'Nothing changes them by itself. This server has no root-owned copy of the server tools yet: install the server tools first '
+                . '(Administration > Update shows the commands; docs/DEPLOYMENT.md, "Running the server tools as root"). This notice then gives the commands.';
+        }
+
         return 'Nothing changes them by itself. On the server, as root, first see the change: ' . $this->command() . ' --dry-run  Then apply exactly that change: '
             . $this->command() . ' --yes-diff-sha <the hash the first command prints>';
     }

@@ -144,17 +144,17 @@ final class WebRoutes
         return substr(hash('sha256', json_encode(self::all())), 0, 16);
     }
 
-    /** The exact command an administrator runs as root to bring the web server's routes up to date. */
-    public static function applyCommand(string $appRoot, string $domain): string
+    /**
+     * The command an administrator runs as root to bring the web server's routes up to date, or '' when this server has no root-owned copy of the
+     * server tools: no command shown on a page ever runs a script from the web folder or from a fresh download in one go.
+     */
+    public static function applyCommand(string $appRoot, string $domain, string $copy = '/usr/local/lib/rivetit'): string
     {
-        $q = static fn(string $v) => preg_match('~^[A-Za-z0-9_./=:-]+$~', $v) ? $v : escapeshellarg($v);
-        // Never a script from the web folder: the root-owned copy when there is one, otherwise a fresh download by root.
-        $copy = '/usr/local/lib/rivetit';
-        if (is_file("$copy/src/Ops/WebRoutes.php") && is_file("$copy/deploy/lib/common.sh")) {
-            return "sudo $copy/" . self::APPLY_SCRIPT . ' --domain ' . $q($domain);
+        if (!is_file("$copy/" . self::APPLY_SCRIPT) || !is_file("$copy/src/Ops/WebRoutes.php") || !is_file("$copy/deploy/lib/common.sh")) {
+            return '';
         }
-        $name = preg_match('~^[A-Za-z0-9.:-]+$~', $domain) ? $domain : '<your domain>';
+        $domain = preg_match('~^[A-Za-z0-9.:-]+$~', $domain) ? $domain : '<your domain>';
 
-        return "sudo sh -c 'd=\$(mktemp -d /root/rivetit.XXXXXX) && git clone -q --depth 1 https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && \"\$d\"/" . self::APPLY_SCRIPT . " --domain $name'";
+        return "sudo $copy/" . self::APPLY_SCRIPT . ' --domain ' . $domain;
     }
 }
