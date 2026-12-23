@@ -75,7 +75,7 @@ for f in l fifo h1 missing; do
     run "rivetit_safe_copy \"$T/$f\" \"$T/copy.$f\"" >/dev/null && bad "safe copy took $f" || { [[ ! -e "$T/copy.$f" ]] && ok "safe copy refuses: $f" || bad "left a copy of $f"; }
 done
 run 'rivetit_safe_copy "$T/plain" "$T/copy"' >/dev/null && [[ "$(cat "$T/copy")" == data && "$(stat -c %a "$T/copy")" == 600 ]] && ok "safe copy of a plain file, private" || bad "safe copy"
-truncate -s 1P "$T/sparse"
+truncate -s 1T "$T/sparse" || bad "cannot make the sparse file"   # larger than any free space, within the file size limit of ext4
 o="$(run 'rivetit_safe_copy "$T/sparse" "$T/copy.sparse" || echo REFUSED')"
 [[ "$o" == *"not enough free space"*"TMPDIR"*REFUSED* && ! -e "$T/copy.sparse" ]] && ok "safe copy: a file larger than the free space is not copied" || bad "sparse: $o"
 o="$(run 'df() { printf "h\nx 1 1 6 1%% /\n"; }; rivetit_safe_copy "$T/plain" "$T/copy.full" || echo REFUSED')"
