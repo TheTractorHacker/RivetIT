@@ -548,12 +548,8 @@ if (isset($_POST['restore'])) {
             foreach (array_slice($notRestored, 0, 50) as $path) {
                 echo '<li>' . $h($path) . '</li>';
             }
-            echo (count($notRestored) > 50 ? '<li>' . $h('and ' . (count($notRestored) - 50) . ' more') . '</li>' : '') . '</ul>'
-                . '<p>To finish, fix the cause (for example free disk space), copy the same backup zip to the server and run this there, before anyone starts working '
-                . '(it restores the database and the files again from that zip):</p><pre>'
-                . $h('sudo ' . dirname(__DIR__) . '/deploy/restore_admin_zip.sh --app-dir=' . dirname(__DIR__)
-                    . " --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore")
-                . '</pre><p>/root/backup.pass is a file holding the backup passphrase, readable by root only (chmod 600).</p>';
+            echo (count($notRestored) > 50 ? '<li>' . $h('and ' . (count($notRestored) - 50) . ' more') . '</li>' : '') . '</ul>';
+            echo setupFinishRestoreHtml(dirname(__DIR__));
         }
         if ($stageResult['skipped']) {
             echo '<h2>Not put back into uploads</h2><ul>';

@@ -64,7 +64,7 @@ sed -i '/config_enable_setup/d; /config_settings_enc_key/d' "$W/web/config.php";
 rm -rf "$W/web/uploads/kb" "$W/web/uploads/clients/note.txt" "$W/jar"
 T="$("${C[@]}" "http://127.0.0.1:$PORT/setup/index.php?restore" | grep -o 'name="setup_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//')"
 code="$(send -F skip_blocked_files=1)"
-[[ "$code" == 200 && "$(said)" == *"The database was restored, these files were not"*"uploads/clients/note.txt"*"restore_admin_zip.sh"* ]] \
+[[ "$code" == 200 && "$(said)" == *"The database was restored, these files were not"*"uploads/clients/note.txt"*"rm /root/backup.pass"* && "$(said)" != *"$W/web/deploy"* ]] \
     && ok "a failed copy: the page names the file and how to finish" || bad "failed copy: HTTP $code $(said)"
 [[ "$($R wz_scratch -e 'SELECT company_name FROM companies')" == "Wizard Drill Co" && "$(grep config_settings_enc_key "$W/web/config.php" | tail -1)" == "$key" ]] \
     && grep -q 'config_enable_setup = 0' "$W/web/config.php" && ok "the database, the settings key and the setup flag are in place" || bad "state after failed copy"

@@ -1451,6 +1451,28 @@ if (!function_exists('setupPublishUploads')) {
     }
 }
 
+if (!function_exists('setupFinishRestoreHtml')) {
+    /**
+     * How to put the files back after a restore that could not copy them all. The command names the root-owned copy of deploy/ only: nothing in
+     * this web folder is to be run as root. Without that copy the page points to the documentation.
+     */
+    function setupFinishRestoreHtml(string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string {
+        $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $intro = '<p>To finish, fix the cause (for example free disk space), copy the same backup zip to the server';
+        $again = ' It restores the database and the files again from that zip, so do it before anyone starts working.';
+        if (is_file("$copy/restore_admin_zip.sh")) {
+            $html = $intro . ' and run this there, in a root shell.' . $again . '</p><pre>'
+                . $h("$copy/restore_admin_zip.sh --app-dir=" . escapeshellarg($appDir) . ' --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore')
+                . '</pre>';
+        } else {
+            $html = $intro . ' and follow "Finishing a restore without the root-owned tools" in deploy/README.md of the RivetIT repository on GitHub: '
+                . 'it downloads the tools into a root-only folder. Do not run scripts from this web folder as root.' . $again . '</p>';
+        }
+
+        return $html . '<p>/root/backup.pass is a file holding the backup passphrase, readable by root only (chmod 600). Delete it afterwards: <code>rm /root/backup.pass</code></p>';
+    }
+}
+
 if (!function_exists('setupKeepUploadGuard')) {
     /** A guard file of the server's own, which a restore keeps: uploads/.htaccess, and every index.php that holds only a known guard. */
     function setupKeepUploadGuard(string $path, string $uploadDir): bool {

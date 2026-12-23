@@ -104,6 +104,14 @@ $ok('a failed copy is named, leaves no half file and does not stop the others', 
     && is_file("$tmp/pub/up/clients/note.txt") && is_file("$tmp/pub/up/kb/1/article.txt"));
 $ok('the guard files are there all the same', file_get_contents("$tmp/pub/up/kb/1/.htaccess") === $deny && is_file("$tmp/pub/up/clients/index.php")
     && file_get_contents("$tmp/pub/up/.htaccess") === "# own\n");
+// how to finish: only the root-owned copy is ever named in a command
+mkdir("$tmp/tools/deploy", 0700, true); file_put_contents("$tmp/tools/deploy/restore_admin_zip.sh", '#');
+$with = setupFinishRestoreHtml('/var/www/x', "$tmp/tools/deploy");
+$without = setupFinishRestoreHtml('/var/www/x', "$tmp/none");
+$ok('the finishing command runs the root-owned copy', str_contains($with, "$tmp/tools/deploy/restore_admin_zip.sh --app-dir=") && !str_contains($with, '/var/www/x/deploy'));
+$ok('without that copy no command is printed, only where to read', !str_contains($without, '.sh') && str_contains($without, 'Finishing a restore without the root-owned tools')
+    && str_contains((string) file_get_contents("$root/deploy/README.md"), '### Finishing a restore without the root-owned tools'));
+$ok('both say to delete the passphrase file', str_contains($with, 'rm /root/backup.pass') && str_contains($without, 'rm /root/backup.pass'));
 deleteDir($tmp);
 $ok('the wizard applies the settings key before the uploads', strpos($index, '$manifestResult = applyManifestSettingsEncKey(') < strpos($index, '$notRestored = setupPublishUploads('));
 
