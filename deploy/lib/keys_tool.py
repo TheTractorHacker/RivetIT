@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""deploy/keys.sh: change the encryption key file. Root computes every new file itself; the app (web user) is only asked what it can open."""
+import base64, datetime, fcntl, glob, hashlib, json, os, pwd, re, secrets, shutil, signal, stat, subprocess, sys, tempfile
+
+KID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,31}\Z')
+KEEP = 5
+
+
+class Stop(Exception):
+    pass
+
+
+def args():
+    a = {'keyfile': '/etc/rivetit/keys.json', 'backup-dir': '/var/backups/rivetit/keys', 'fresh': False, 'no-activate': False, 'force': False}
+    rest = []
+    for x in sys.argv[1:]:
+        if x.startswith('--') and '=' in x:
+            k, v = x[2:].split('=', 1)
+            if k not in ('app-dir', 'web-user', 'keyfile', 'backup-dir'):
+                raise Stop('Unknown option --%s.' % k)
+            a[k] = v
+        elif x in ('--fresh', '--no-activate', '--force'):
+            a[x[2:]] = True
+        elif x.startswith('-'):
+            raise Stop('Unknown option %s.' % x)
+        else:
+            rest.append(x)
+    cmd = rest[0] if rest else ''
+    want = {'status': 0, 'generate': 0, 'add-key': 0, 'set-active': 1, 'retire': 1}
+    if cmd not in want or len(rest) != 1 + want[cmd]:
+        raise Stop('Commands: status, generate [--fresh], add-key [--no-activate], set-active <kid>, retire <kid> [--force]. See --help.')
+    a['cmd'], a['kid'] = cmd, (rest[1] if len(rest) > 1 else None)
+    a['root'] = os.geteuid() == 0
+    return a
+
+
+def key_bytes(entry):
+    enc = entry.get('key') if isinstance(entry, dict) else entry
+    if not isinstance(enc, str):
+        raise Stop('A key in the file is not a string.')
+    enc = enc.strip()
+    if re.fullmatch(r'[0-9a-fA-F]{64}', enc):
+        return bytes.fromhex(enc)
+    if enc.startswith('base64:'):
+        try:
+            return base64.b64decode(enc[7:], validate=True)
+        except ValueError:
+            pass
+    raise Stop('A key in the file is neither 64 hex characters nor base64.')
+
+
+def parse(data):
+    """The same rules as RivetCore\\Crypto\\KeyRing: ids, 32 bytes, not trivial, no two the same, the active one exists."""
+    try:
+        d = json.loads(data.decode('utf-8'))
+        keys = d['keys']
+        assert isinstance(keys, dict) and keys
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise Stop('The key file is not a key ring (JSON with a "keys" object).')
+    seen = set()
+    for kid, entry in keys.items():
+        raw = key_bytes(entry)
+        if not KID.match(kid) or len(raw) != 32 or len(set(raw)) < 8 or raw in seen:
+            raise Stop('The key file holds an unusable key id or key: %r.' % kid[:40])
+        seen.add(raw)
+    if d.get('active') is not None and d.get('active') not in keys:
+        raise Stop('The active key id in the key file is not in the file.')
+    return d
+
+
+def encode(d):
+    return (json.dumps(d, indent=4) + '\n').encode()
+
+
+def fingerprint(entry):
+    return hashlib.sha256(b'rivetit-settings-key-fingerprint|v1|' + key_bytes(entry).hex().encode()).hexdigest()[:16]
+
+
+def read_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise Stop('%s is not a regular file.' % path)
+        data = f.read(65537)
+    if len(data) > 65536:
+        raise Stop('%s is too large to be a key file.' % path)
+    return data
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def put(path, data, mode, gid):
+    """Complete new file in the same folder, synced, owner and mode set, then renamed over the old one."""
+    folder = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(prefix='.keys.', dir=folder)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            if gid is not None:
+                os.fchown(f.fileno(), 0, gid)
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.rename(tmp, path)
+        tmp = None
+        sync_dir(folder)
+    finally:
+        if tmp is not None:
+            os.unlink(tmp)
+    if read_file(path) != data:
+        raise Stop('%s does not read back as written.' % path)
+
+
+def folder_of(a):
+    """The key file's folder: only root may be able to change it, or root's writes there could be redirected."""
+    path = a['keyfile']
+    if not os.path.isabs(path) or os.path.islink(path):
+        raise Stop('--keyfile must be an absolute path to a file, not a link.')
+    folder = os.path.dirname(path)
+    if not os.path.isdir(folder):
+        if a['cmd'] != 'generate':
+            raise Stop('%s does not exist. Run generate first.' % folder)
+        os.mkdir(folder, 0o755)
+        os.chmod(folder, 0o755)
+    if a['root']:
+        p = os.path.realpath(folder)
+        while True:
+            s = os.stat(p)
+            if s.st_uid != 0 or (s.st_mode & 0o022 and not (s.st_mode & stat.S_ISVTX)):
+                raise Stop('%s can be changed by an account other than root, so the key file cannot be written safely. As root:\n'
+                           '  chown root:root %s && chmod 755 %s\n'
+                           '  chown root:%s %s && chmod 640 %s      (if the key file exists)\n'
+                           'The key panel in the app then shows the keys but cannot change them; use this tool.'
+                           % (p, p, p, a['web-user'], path, path))
+            if p == '/':
+                break
+            p = os.path.dirname(p)
+    return folder
+
+
+def check(a, keyfile=None):
+    """Ask the app, as the web user, what it can open. Its answer is text; nothing of it goes into the key file except (generate) its own config.php key."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'key_check.php')
+    cmd = ['php', script, a['app-dir']] + ([keyfile] if keyfile else [])
+    if a['root']:
+        cmd = ['runuser', '-u', a['web-user'], '--', 'sh', '-c', 'umask 022; exec "$@"', 'sh'] + cmd
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd='/', timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = r.stdout[:2_000_000].decode('ascii', 'replace').splitlines()
+    if r.returncode != 0 or not lines or lines[-1] != 'DONE':
+        return None
+    out = {'open': {}, 'use': {}, 'seal': None, 'source': None, 'path': None, 'legacy': ''}
+    for line in lines:
+        w = line.split(' ')
+        if w[0] == 'OPEN' and len(w) == 4:
+            out['open'][(w[1], w[2])] = w[3]
+        elif w[0] == 'USE' and len(w) == 3 and w[2].isdigit():
+            out['use'][w[1]] = int(w[2])
+        elif w[0] in ('SEAL', 'SOURCE', 'PATH', 'LEGACY') and len(w) >= 2:
+            out[w[0].lower()] = line[len(w[0]) + 1:]
+    return out
+
+
+def proves(a, before, after, ignore_kid=None):
+    if after is None or after['source'] != 'file' or (after['seal'] != 'ok'):
+        return 'the app cannot use the new key file'
+    lost = [s for s, label in before['open'].items() if s not in after['open'] and label != 'v3:%s' % ignore_kid]
+    if lost:
+        return 'the app can no longer open %d stored secret(s), for example in %s' % (len(lost), lost[0][0])
+    return None
+
+
+def check_copy(a, data, gid):
+    """The same question with a copy of the new file, which is what the administrator keeps off the server."""
+    for old in glob.glob(os.path.join(tempfile.gettempdir(), 'rivetit-keycheck-*')):
+        if os.lstat(old).st_uid == os.geteuid():
+            shutil.rmtree(old, ignore_errors=True)
+    d = tempfile.mkdtemp(prefix='rivetit-keycheck-')
+    try:
+        os.chmod(d, 0o711)
+        copy = os.path.join(d, 'keys.json')
+        put(copy, data, 0o640, gid)
+        return check(a, copy)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def keep_old(a, data):
+    d = a['backup-dir']
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    name = os.path.join(d, 'keys-%s-%s.json' % (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f'), secrets.token_hex(2)))
+    put(name, data, 0o600, None)
+    for old in sorted(glob.glob(os.path.join(d, 'keys-*.json')))[:-KEEP]:
+        os.unlink(old)
+    return name
+
+
+def change(a, old, before):
+    """The new ring, computed here. Existing entries are carried over untouched; only the asked-for change is made."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stamp = now.strftime('%Y-%m-%dT%H:%M:%S+00:00')
+    new_kid = 'k%s-%s' % (now.strftime('%Y%m%d'), secrets.token_hex(2))
+    cmd, kid = a['cmd'], a['kid']
+    if cmd == 'generate':
+        legacy = b''
+        if not a['fresh']:
+            try:
+                legacy = base64.b64decode(before['legacy'], validate=True)
+            except ValueError:
+                raise Stop('The app gave no readable key from config.php.')
+        if legacy:
+            raw = bytes.fromhex(legacy.decode()) if re.fullmatch(rb'[0-9a-fA-F]{64}', legacy) else hashlib.sha256(legacy).digest()
+            new_kid = 'k1'
+        else:
+            raw = secrets.token_bytes(32)
+        return {'version': 1, 'active': new_kid, 'keys': {new_kid: {'key': raw.hex(), 'created': stamp}}}, new_kid
+    d = dict(old, keys=dict(old['keys']))
+    if cmd == 'add-key':
+        if new_kid in d['keys']:
+            raise Stop('Could not pick a free key id; run it again.')
+        d['keys'][new_kid] = {'key': secrets.token_hex(32), 'created': stamp}
+        if not a['no-activate']:
+            d['active'] = new_kid
+        return d, new_kid
+    if kid not in d['keys']:
+        raise Stop('There is no key "%s" in the file.' % kid)
+    if cmd == 'set-active':
+        d['active'] = kid
+        return d, kid
+    if kid == d.get('active'):
+        raise Stop('The active key cannot be retired; make another key active and move the values first.')
+    uses = before['use'].get(kid, 0)
+    if uses and not a['force']:
+        raise Stop('%d stored value(s) still use key "%s". Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % (uses, kid))
+    del d['keys'][kid]
+    return d, kid
+
+
+def status(a, data):
+    d = parse(data)
+    print('Key file: %s' % a['keyfile'])
+    for kid, entry in d['keys'].items():
+        created = entry.get('created') if isinstance(entry, dict) else None
+        print('  %-20s fingerprint %s  created %s%s' % (kid, fingerprint(entry), created or 'unknown', '  ACTIVE' if kid == d.get('active') else ''))
+
+
+def run():
+    a = args()
+    path = a['keyfile']
+    if a['cmd'] == 'status':
+        if not os.path.exists(path):
+            raise Stop('There is no key file at %s.' % path)
+        status(a, read_file(path))
+        return
+    folder = folder_of(a)
+    gid = None
+    if a['root']:
+        gid = pwd.getpwnam(a['web-user']).pw_gid
+    if a['root'] and subprocess.run(['runuser', '-u', a['web-user'], '--', 'test', '-x', folder], cwd='/').returncode != 0:
+        raise Stop('The web server cannot enter %s, so the app could not read a key file there. As root: chmod 755 %s' % (folder, folder))
+    lock = os.open(os.path.join(folder, '.keys.lock'), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Stop('Another key change is running.')
+    exists = os.path.lexists(path)
+    if a['cmd'] == 'generate' and exists:
+        raise Stop('%s already exists; generate never replaces it.' % path)
+    if a['cmd'] != 'generate' and not exists:
+        raise Stop('There is no key file at %s. Run generate first.' % path)
+    old_data = read_file(path) if exists else None
+    old = parse(old_data) if exists else None
+
+    before = check(a)
+    if before is None:
+        raise Stop('The app could not be asked what it can open (database down, or the app does not start). Nothing was changed.')
+    if before['path'] != path and '--keyfile' not in ' '.join(sys.argv):
+        raise Stop('This app uses the key file %r. Pass --keyfile= with that path.' % before['path'])
+    new, kid = change(a, old, before)
+    data = encode(new)
+    parse(data)
+    if old is not None:
+        for k, entry in old['keys'].items():
+            if not (a['cmd'] == 'retire' and k == a['kid']) and new['keys'].get(k) != entry:
+                raise Stop('Internal check failed: an existing key would change. Nothing was changed.')
+        print('The file as it was is kept in %s' % keep_old(a, old_data))
+
+    def put_back():
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        if old_data is None:
+            if os.path.exists(path) and read_file(path) == data:
+                os.unlink(path)
+        else:
+            put(path, old_data, 0o640, gid)
+
+    done = False
+    try:
+        put(path, data, 0o640, gid)
+        ignore = a['kid'] if a['cmd'] == 'retire' else None
+        problem = proves(a, before, check(a), ignore)
+        if problem is None:
+            problem = proves(a, before, check_copy(a, data, gid), ignore)
+        if problem is not None:
+            raise Stop('%s. The previous state was put back.' % (problem[0].upper() + problem[1:]))
+        done = True
+    finally:
+        if not done:
+            put_back()
+
+    what = {'generate': 'Created', 'add-key': 'Added key %s to' % kid, 'set-active': 'Made %s active in' % kid, 'retire': 'Removed key %s from' % kid}[a['cmd']]
+    print('%s %s.' % (what, path))
+    status(a, data)
+    n = len(before['open'])
+    print('Checked: the app opens the %d stored secret(s) it opened before, with the file and with a copy of it.' % n if n
+          else 'Checked: no stored secret to open yet; the app sealed and opened a test value with the file and with a copy of it.')
+    print('\nSAVE A COPY OF %s OFF THIS SERVER NOW. Without it the stored secrets in a backup cannot be opened.' % path)
+    print('It is as secret as the passwords it protects: move it over an encrypted connection only.')
+    if a['cmd'] == 'add-key':
+        print('Then move the stored values: sudo -u %s php %s/scripts/rewrap_cli.php' % (a['web-user'] or '<web user>', a['app-dir']))
+    if a['cmd'] == 'retire':
+        print('If other sites on this server share this file, only this one was checked.')
+
+
+def interrupted(signum, frame):
+    raise KeyboardInterrupt
+
+
+for s in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, interrupted)
+try:
+    run()
+except Stop as e:
+    print('Error: %s' % e, file=sys.stderr)
+    sys.exit(1)
+except OSError as e:
+    print('Error: %s: %s. The key file is as it was.' % (e.filename or 'write', e.strerror), file=sys.stderr)
+    sys.exit(1)
+except KeyboardInterrupt:
+    print('Stopped. The key file is as it was.', file=sys.stderr)
+    sys.exit(130)

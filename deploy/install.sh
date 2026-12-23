@@ -193,7 +193,7 @@ Deployment options:
                             if /etc/rivetit already exists and is writable by
                             www-data; otherwise it warns and the install runs
                             on the config.php key until you create it with
-                            keys_cli.php generate) and every later instance on
+                            deploy/keys.sh generate) and every later instance on
                             the box shares.
   --use-existing-keyfile    With --keyfile: use that file although it already
                             exists.

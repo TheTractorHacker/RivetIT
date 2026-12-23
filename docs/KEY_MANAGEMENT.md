@@ -23,15 +23,24 @@ the column; binding each column is a follow-up that needs them to.
 ## Upgrade an existing install (the manual step)
 
 1. Deploy the release and run the database update (`php scripts/update_cli.php --update_db`). This widens the encrypted columns and adds the vault columns; it does not change any value. **Dump the database first.**
-2. Create the key file (as root; this runs application code as root, so do it only if you trust the current state of the app folder. A safer tool is being prepared): `sudo php scripts/keys_cli.php generate` then `sudo chown root:www-data /etc/rivetit/keys.json && sudo chmod 0640 /etc/rivetit/keys.json`. The legacy key becomes `k1`; nothing is lost. From now on new writes are v3 and settings are moved lazily as they are read.
-3. **Back the key file up offline now**, apart from the database dump and the backup passphrase. Without it, v3 secrets in a restored dump do not open.
+2. Create the key file (on the server): `sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<app folder> generate`. It prints the path; no application code runs as root. The legacy key becomes `k1`; nothing is lost. From now on new writes are v3 and settings are moved lazily as they are read.
+3. **Save a copy of the key file off the server now**, apart from the database dump and the backup passphrase. Without it, v3 secrets in a restored dump do not open.
 4. Move everything at once (optional, it is also lazy): `php scripts/rewrap_cli.php --dry-run`, then `php scripts/rewrap_cli.php` (repeats until a pass changes nothing; resumable; one audit row per column). `php scripts/keys_cli.php status --inventory` shows the result.
 
 Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.php` (new writes are `ENC2:` again). v3 values already written are only readable by this release or later, so a downgrade of the code needs them moved back first or a restore from the pre-upgrade dump.
 
 ## Rotation
 
-`keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep the old key for one backup cycle -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
+`keys.sh add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> save the new file off the server -> keep the old key for one backup cycle -> `keys.sh retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old.
+
+### The key tool
+
+`sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<app folder> <status|generate|add-key|set-active|retire>` (from the root-owned copy of the tools, see [Running the server tools as root](DEPLOYMENT.md#running-the-server-tools-as-root)).
+
+* Root-owned code computes the new file. The app is only asked, as the web server's user, which stored secrets it can open, before and after, with the file and with a copy of it. If something it could open no longer opens, the previous file is put back.
+* Before each change the old file is copied to `/var/backups/rivetit/keys/` (root only, the newest 5 are kept) and the path is shown. These copies hold key material.
+* The key file's folder must belong to root and be writable by no one else; the tool says what to run if it is not. The key panel then shows the keys but cannot change them.
+* If several sites on the server share one key file, only the site named with `--app-dir` is checked. Check each before retiring a key.
 
 ## Credential vault v3 (flag off by default)
 

@@ -137,10 +137,9 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
 
         <?php if ($kp_status['source'] === 'legacy') { ?>
             <div class="alert alert-info">
-                Secrets are protected by the key in <code>config.php</code>. To move to a key file (a one-time step on the server, as root). This runs application code as root: do it only if you trust the current state of the app folder. A safer tool is being prepared.
-                <pre class="mb-0 mt-2">sudo php <?php echo nullable_htmlentities(dirname(__DIR__)); ?>/scripts/keys_cli.php generate
-sudo chown root:www-data <?php echo nullable_htmlentities((string) ($kp_status['path'] ?? '/etc/rivetit/keys.json')); ?> &amp;&amp; sudo chmod 0640 <?php echo nullable_htmlentities((string) ($kp_status['path'] ?? '/etc/rivetit/keys.json')); ?></pre>
-                The existing key becomes key <code>k1</code>, so everything stored keeps working. Take a database dump first and back the file up offline.
+                Secrets are protected by the key in <code>config.php</code>. To move to a key file (a one-time step, on the server). Take a database dump first.
+                <pre class="mb-0 mt-2">sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<?php echo nullable_htmlentities(dirname(__DIR__)); ?> generate</pre>
+                The existing key becomes key <code>k1</code>, so everything stored keeps working. Then save a copy of the key file off the server: without it the stored secrets in a backup cannot be opened.
             </div>
         <?php } ?>
 
@@ -193,7 +192,7 @@ sudo chown root:www-data <?php echo nullable_htmlentities((string) ($kp_status['
             <?php if ($kp_status['source'] === 'file' && $kp_status['writable']) { ?>
                 <button type="submit" name="keys_action" value="add_key" class="btn btn-outline-primary confirm-link"><i class="fas fa-fw fa-plus me-1"></i>Add a new key and make it active</button>
             <?php } elseif ($kp_status['source'] === 'file') { ?>
-                <span class="text-secondary small align-self-center">The web server cannot write the key file (as it should not): add, activate and retire keys with <code>sudo php scripts/keys_cli.php</code> (it runs application code as root: only with an app folder you trust). The rewrap works from here.</span>
+                <span class="text-secondary small align-self-center">The web server cannot write the key file (as it should not): add, activate and retire keys on the server with <code>sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<?php echo nullable_htmlentities(dirname(__DIR__)); ?> add-key</code> (or <code>set-active</code>, <code>retire</code>). The rewrap works from here.</span>
             <?php } ?>
         </form>
     </div>
