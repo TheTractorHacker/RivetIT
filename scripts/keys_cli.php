@@ -2,8 +2,8 @@
 <?php
 
 /*
- * Key file management (RivetCore\Crypto, ADR-011). Run on the server, as the owner of the key file (root for /etc/rivetit/keys.json) or
- * as the web server user when it may write the key file's directory.
+ * Key file management (RivetCore\Crypto, ADR-011). Run as the web server user (status, or changes when that user may write the key file's
+ * folder). For a key file only root may write, do not run this as root: use deploy/keys.sh (docs/KEY_MANAGEMENT.md).
  *
  *   php scripts/keys_cli.php status [--json] [--inventory]
  *   php scripts/keys_cli.php generate [--fresh] [--path=/etc/rivetit/keys.json]

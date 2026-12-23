@@ -72,7 +72,7 @@ KeyStore::reset();
 $missing = \ITFlow\Platform\Nightly::checkSealedKeys($db);
 $ok(($missing[$gone] ?? 0) >= 4, 'a removed key is noticed, with the number of values (' . ($missing[$gone] ?? 0) . ')');
 $ok((int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 1, 'and an alert is raised');
-copy("$tmp/older.json", "$tmp/keys.json");   // the repair itself is a command of the key tool; here the older copy is put back by hand
+copy("$tmp/older.json", "$tmp/keys.json");   // the repair itself is deploy/keys.sh restore-key (tests/deploy_key_tool.sh); here the older copy is put back by hand
 KeyStore::reset();
 $ok(\ITFlow\Platform\Nightly::checkSealedKeys($db) === [] && (int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 0, 'nothing is missing afterwards and the alert is cleared');
 VaultV3::forget();

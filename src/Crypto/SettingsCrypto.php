@@ -213,7 +213,7 @@ final class SettingsCrypto
         }
         if (!$state->ring->hasActive()) {
             throw new \RuntimeException(
-                'Refusing to store a secret in cleartext: there is no encryption key. Create the key file (php scripts/keys_cli.php generate) ' .
+                'Refusing to store a secret in cleartext: there is no encryption key. Create the key file (deploy/keys.sh generate, docs/KEY_MANAGEMENT.md) ' .
                 'or add $config_settings_enc_key = bin2hex(random_bytes(32)); to config.php and re-run the database update.'
             );
         }
