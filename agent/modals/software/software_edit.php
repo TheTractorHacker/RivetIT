@@ -14,6 +14,8 @@ $software_description = nullable_htmlentities($row['software_description']);
 $software_version = nullable_htmlentities($row['software_version']);
 $software_type = nullable_htmlentities($row['software_type']);
 $software_license_type = nullable_htmlentities($row['software_license_type']);
+require_once '../../../includes/security_crypto.php';
+$software_key_unreadable = secUnreadable($row['software_key'] ?? '');
 $software_key = nullable_htmlentities(decryptSetting((string) ($row['software_key'] ?? '')));
 $software_seats = nullable_htmlentities($row['software_seats']);
 $software_purchase_reference = nullable_htmlentities($row['software_purchase_reference']);
@@ -207,8 +209,9 @@ ob_start();
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-key"></i></span>
                         </div>
-                        <input type="text" class="form-control" name="key" placeholder="License key" maxlength="200" value="<?php echo $software_key; ?>">
+                        <input type="text" class="form-control" name="key" placeholder="<?php echo $software_key_unreadable ? 'Stored, but can\'t be read' : 'License key'; ?>" maxlength="200" value="<?php echo $software_key; ?>">
                     </div>
+                    <?php if ($software_key_unreadable) { ?><small class="form-text text-danger">The stored key can't be read. It is kept while this field stays empty; type a key to replace it.</small><?php } ?>
                 </div>
 
                 <div class="form-group">

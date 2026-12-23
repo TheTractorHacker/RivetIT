@@ -23,6 +23,13 @@ if (isset($_POST['save_comet_settings'])) {
     // at rest, unlike password/TOTP which are write-only (blank = keep existing).
     $webhook_secret = mysqli_real_escape_string($mysqli, encryptSetting(sanitizeInput($_POST['config_comet_webhook_secret'] ?? '')));
 
+    // a secret that can't be read was shown as an empty field: empty keeps it
+    require_once __DIR__ . '/../../includes/security_crypto.php';
+    $stored_hook = (string) (mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_comet_webhook_secret FROM settings WHERE company_id=1"))['config_comet_webhook_secret'] ?? '');
+    if (trim((string) ($_POST['config_comet_webhook_secret'] ?? '')) === '' && secUnreadable($stored_hook)) {
+        $webhook_secret = mysqli_real_escape_string($mysqli, $stored_hook);
+    }
+
     // IT-DS-35: the stored admin password / TOTP secret were entered for the old Comet address; a new address never receives them. Type them again.
     require_once __DIR__ . '/../../includes/integration_retarget.php';
     $old_comet = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_comet_server_url FROM settings WHERE company_id=1"));
