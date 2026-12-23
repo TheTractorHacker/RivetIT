@@ -155,6 +155,21 @@ echo 'if [[' >"$D/github/deploy/broken.sh"; bad1="$(pub broken)"; git -C "$D/app
 gg rm -q deploy/broken.sh; printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --dest=*) d="${a#*=}";; esac; done\n: > "$d/deploy/backup.sh"\nexit 1\n' >"$D/github/deploy/install-trusted-tooling.sh"; bad2="$(pub badinstaller)"
 git -C "$D/app" fetch -q origin; at "$bad2"; enable; fails_clean "the installer failing half way"
 
+fresh e
+at "$old"; enable --accept-app-version; before="$(snap)"; at "$new"
+# a backup that starts right after the swap (the stand-in for logger runs just then) and holds the lock past the wait
+mkdir -p "$D/late"; printf '#!/bin/sh\nflock -s "%s" sleep 8 >/dev/null 2>&1 </dev/null &\nsleep 0.5\n' "$D/dest/tools.lock" >"$D/late/logger"; chmod +x "$D/late/logger"
+PATH="$D/late:$PATH" enable; fails_clean "a backup starting between the two steps"
+[[ "$out" != *"refresh is on"* ]] && ok "and it does not say it is on" || bad "says on: $out"
+
+fresh f
+at "$new"; enable; hand() { out="$(bash "$D/hand/deploy/install-trusted-tooling.sh" --src="$D/hand/deploy" --dest="$D/dest" --app-dir="$D/app" 2>&1)"; }
+mkdir "$D/hand"; cp -r "$D/github/deploy" "$D/hand/"; hand; [[ "$(installed)" == "$new" ]] && ok "a run by hand with the same tools keeps the record" || bad "same: $out"
+echo '# MARK-hand' >>"$D/hand/deploy/lib/common.sh"; hand
+[[ ! -e "$D/dest/refresh.state" && "$out" == *"--enable again"* ]] && ok "a run by hand that changes the tools clears the record" || bad "hand: $out"
+refresh; [[ $rc -ne 0 && "$(state)" == failed ]] && ok "and the timer says so instead of guessing" || bad "after hand rc=$rc: $out"
+grep -q 'HAD_TOOLING}" -eq 1 \]\] || accept=(--accept-app-version)' "$ROOT/deploy/install.sh" && ok "install.sh accepts an older version on a first installation only" || bad "install.sh accept"
+
 fresh d
 at "$new"; enable; [[ $rc -eq 0 ]] || bad "setup d: $out"
 rm "$D/dest/units/rivetit-tooling-refresh.timer"; refresh; [[ "$(state)" == failed ]] && ok "no timer: the status does not say ok" || bad "no timer: $(state)"

@@ -20,6 +20,9 @@ if ($currentUser !== $fileOwner) {
     exit(1);
 }
 
+// What git and composer write from here must not be group-writable: on Ubuntu `sudo -u www-data` gives umask 002.
+umask(0022);
+
 // IT-DS-twin-R12: this runs as the checkout's owner, possibly a more privileged user than the web user that can write .git/config and
 // .git/hooks. Every git process started from here (and by composer) gets hooks, fsmonitor and the ext:: transport switched off through the
 // environment, which outranks the repository's own config.

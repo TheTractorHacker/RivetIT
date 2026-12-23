@@ -12,11 +12,18 @@ ln -s ../acme/lib/src/a/b/deep.php "$app/vendor/bin/tool"
 me="$(id -un)"; privileged=0
 die() { echo "DIE $*"; exit 1; }
 rivetit_user_sudo_capable() { [[ $privileged -eq 1 ]] && echo "sudo group"; }
+# whether this machine's group is private must not decide the cases: a stand-in says (the real one is tested in deploy_group_write.sh)
+shared=1
+rivetit_group_write_shared() { local p; [[ $shared -eq 1 ]] && IFS= read -r -d '' p && printf '%s' "$p"; cat >/dev/null; return 0; }
 eval "$(sed -n '/^require_owner_code_protected() {/,/^}/p' "$ROOT/deploy/update.sh")"
 check() { out="$( (require_owner_code_protected "$app" "$me") 2>&1 )"; rc=$?; }
 check; [[ $rc -eq 0 ]] && ok "an ordinary owner is not affected" || bad "$out"
 chmod g+w "$app/config.php"; check; [[ $rc -eq 0 ]] && ok "not even with a shared config.php" || bad "$out"
 privileged=1; check; [[ $rc -ne 0 && "$out" == *config.php* ]] && ok "a privileged owner with a group-writable config.php: refused" || bad "not refused: $out"
+shared=0; check; [[ $rc -eq 0 ]] && ok "group write that only the owner has: allowed" || bad "private group: $out"
+chmod g+w "$app/.git/objects/ab" "$app/includes"; check; [[ $rc -eq 0 ]] && ok "the same in .git/objects and the code folders: allowed" || bad "private group: $out"
+chmod o+w "$app/includes"; check; [[ $rc -ne 0 ]] && ok "world-writable is refused all the same" || bad "world-writable accepted"
+chmod o-w "$app/includes"; chmod g-w "$app/.git/objects/ab" "$app/includes"; shared=1
 chmod g-w "$app/config.php"; check; [[ $rc -eq 0 ]] && ok "protected files: allowed" || bad "$out"
 chmod o+w "$app/includes"; check; [[ $rc -ne 0 ]] && ok "a world-writable includes folder: refused" || bad "not refused"; chmod o-w "$app/includes"
 rm "$app/config.php"; ln -s "$T/elsewhere" "$app/config.php"; check; [[ $rc -ne 0 ]] && ok "a linked config.php: refused" || bad "link accepted"
