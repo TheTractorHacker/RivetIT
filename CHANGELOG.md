@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Installer: checks the server's database and packages before changing anything.** `deploy/install.sh` stops on a server that has MySQL, or when a step would remove a package; an installed MariaDB keeps its version. `deploy/harden.sh` and `deploy/setup-build-host.sh` check their package steps the same way.
 - **RivetIT needs MariaDB 10.6 or newer:** on MySQL, setup, `deploy/install.sh`, the Update page, `deploy/update.sh` and `update_cli.php` now refuse with the reason before anything changes, instead of stopping part way through the database update. If you run on MySQL, stay on your version and see docs/DEPLOYMENT.md, "RivetIT needs MariaDB". The update to this release itself is run by the old updater, which fetches the files before the database step is refused; the message says how to go back.
 - **Web server routes notice:** it now says that nothing applies the change by itself and gives both commands, the one that shows the change and the one that applies exactly it.
 - **A backup that cannot be written now fails.** With a full disk the database dump could be cut off and the backup was still recorded as made; it could not be restored. The free space is checked first, the finished zip is read back before it counts, and older backups are only removed after a good one.
