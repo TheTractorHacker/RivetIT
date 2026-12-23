@@ -66,6 +66,8 @@ tests/deploy_pgpass_ds28.sh
 tests/deploy_publish_excl_ds28.sh
 tests/deploy_refusal_visible_ds28.sh
 tests/deploy_restore_passthrough.sh
+tests/deploy_restore_version_check.sh
+tests/it_manifest_wrong_passphrase.php
 tests/deploy_rmm_pin_ds28.sh
 tests/deploy_root_exec_ds28b.sh
 tests/deploy_trusted_tooling_ds28.sh
@@ -469,6 +471,7 @@ tests/it_rt_delta_12_recurring_frequency.php
 tests/it_rt_delta_13_uploads_indexes.php
 tests/it_rt_delta_14_rmm_tiles_scope.php
 tests/it_sec_api_gate_test.php
+tests/it_sec_apps_scope_test.php
 tests/it_sec_clamav_count_test.php
 tests/it_sec_display_test.php
 tests/it_sec_pages_hardening_test.php
@@ -573,6 +576,7 @@ tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
 tests/db_engine_mariadb.php
+tests/rmm_scripts_other_rmm.php
 tests/unreadable_values_kept.php
 tests/security_login_http.php
 tests/security_mfa.php

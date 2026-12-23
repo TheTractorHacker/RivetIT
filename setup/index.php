@@ -317,6 +317,28 @@ if (isset($_POST['restore'])) {
     $zip->close();
     @unlink($tempZip);
 
+    if (!is_file("$tempDir/db.sql")) {
+        deleteDir($tempDir);
+        die("Missing db.sql in the backup archive.");
+    }
+
+    // The backup passphrase opens the manifest (the settings key). Checked before anything changes: without it the restore would succeed
+    // with every saved secret unreadable, so going on is an explicit choice.
+    if (is_file("$tempDir/backup-manifest.json.enc") && empty($_POST['restore_without_settings_key'])
+        && !setupManifestOpens("$tempDir/backup-manifest.json.enc", trim((string) ($_POST['backup_passphrase'] ?? '')))) {
+        deleteDir($tempDir);
+        die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
+    }
+
+    // Is this backup's database version one this code supports? Checked, like the passphrase above, before uploads.zip is unpacked
+    // (files left out of it go to the quarantine folder) and before the database is touched.
+    require_once __DIR__ . '/../vendor/autoload.php';
+    $versionGate = setupBackupVersionGate("$tempDir/db.sql", dirname(__DIR__), !empty($_POST['restore_even_if_version_unknown']));
+    if ($versionGate['refusal'] !== '') {
+        deleteDir($tempDir);
+        die(htmlspecialchars($versionGate['refusal'], ENT_QUOTES, 'UTF-8'));
+    }
+
     // ---------- 3b) Validate uploads.zip into a staging directory BEFORE touching the database or uploads/ (IT-DS-152) ----------
     // Files the web server could execute and unknown guard files are left out and reported (script attachments such as .ps1/.bat/.sh
     // are kept); a failure here leaves the existing install untouched.
@@ -542,12 +564,15 @@ if (isset($_POST['restore'])) {
     $_SESSION['alert_message'] .= ' ' . $manifestResult['message'];
 
     // ---------- 9) Done ----------
-    if ($stageResult['skipped'] || $notRestored) {
+    if ($stageResult['skipped'] || $notRestored || $versionGate['warning'] !== '') {
         // Said here, on a page of its own: the sign-in page shows no message.
         $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $title = $notRestored ? 'Database restored, some files were not' : 'Backup restored';
         echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' . $h($title) . '</title></head><body><h1>' . $h($title) . '</h1><p>'
             . $h(htmlspecialchars_decode($_SESSION['alert_message'], ENT_QUOTES)) . '</p>';
+        if ($versionGate['warning'] !== '') {
+            echo '<p><strong>' . $h($versionGate['warning']) . '</strong></p>';
+        }
         if ($notRestored) {
             echo '<h2>The database was restored, these files were not:</h2><ul>';
             foreach (array_slice($notRestored, 0, 50) as $path) {
@@ -1532,6 +1557,11 @@ if (isset($_POST['add_telemetry'])) {
                                         <input type="text" class="form-control" name="confirm_database" autocomplete="off" spellcheck="false">
                                         <p class="text-muted mt-1 mb-0"><small>A restore deletes everything in the database. Type its name when the database holds data that
                                         is not marked as this installation's own.</small></p>
+                                    </div>
+                                    <div class="form-check mt-3">
+                                        <input type="checkbox" class="form-check-input" name="restore_even_if_version_unknown" id="restore_even_if_version_unknown" value="1">
+                                        <label class="form-check-label" for="restore_even_if_version_unknown">Restore even if the version is unknown</label>
+                                        <p class="text-muted mb-0"><small>Only if this backup's database version cannot be read. A backup newer than this installation is always refused.</small></p>
                                     </div>
                                     <p class="text-muted mt-2 mb-0"><small>Large restores may take several minutes. Do not close this page.</small></p>
                                     <hr>

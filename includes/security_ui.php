@@ -242,6 +242,10 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
     $o .= '</div></div>';
+    if (!$editable && $cur !== null && $enabled && $vm['super'] && rivetSecWazuhSyncState($ctx) === null) {
+        $o .= '<div class="alert alert-info d-flex flex-wrap align-items-center" role="status" style="gap:.75rem"><span class="me-auto">No sync has run yet, so no agent is matched to a computer.</span>'
+            . rivetRmmAutoActionForm('security', 'wazuh_sync_now', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], '/agent/security_wazuh.php', '<i class="fas fa-sync me-1" aria-hidden="true"></i>Sync now', 'btn btn-sm btn-primary') . '</div>';
+    }
     if (!$editable) {
         return $o;
     }
@@ -325,7 +329,7 @@ function rivetSecSevPill(string $sev): string
 {
     return match ($sev) {
         'critical' => rivetRmmUiPill('crit', 'Critical', 'rmmx-pill-sev-critical'),
-        'high' => rivetRmmUiPill('crit', 'High'),
+        'high' => rivetRmmUiPill('warn', 'High', 'rmmx-pill-sev-high'),
         'medium' => rivetRmmUiPill('warn', 'Medium'),
         'low' => rivetRmmUiPill('info', 'Low'),
         default => rivetRmmUiPill('off', ucfirst($sev !== '' ? $sev : 'info')),
@@ -501,7 +505,7 @@ function rivetSecOverviewCharts(array $sev, array $byProvider, array $covByProvi
         foreach (RIVET_SEC_SEVERITIES as $k) {
             $p[$k] = max(0, (int) ($x[$k] ?? 0));
         }
-        $rows .= '<div class="secx-tool"><div class="secx-tool-head"><span>' . rmmH(rivetSecProvLabel((string) $prov)) . '</span><span class="text-muted small">' . (int) ($x['total'] ?? array_sum($p)) . ' open &middot; ' . (($cd = (int) ($covByProvider[$prov] ?? 0)) . ($cd === 1 ? ' device' : ' devices')) . '</span></div>' . $bar($p, array_sum($p)) . '</div>';
+        $rows .= '<div class="secx-tool"><div class="secx-tool-head"><span>' . rmmH(rivetSecProvLabel((string) $prov)) . '</span><span class="text-muted small">' . (int) ($x['total'] ?? array_sum($p)) . ' open' . (($cd = (int) ($covByProvider[$prov] ?? 0)) > 0 ? ' &middot; ' . $cd . ($cd === 1 ? ' device' : ' devices') : '') . '</span></div>' . $bar($p, array_sum($p)) . '</div>';
     }
     if ($rows === '') {
         $rows = '<p class="text-muted mb-0">No tool has reported findings yet.</p>';
@@ -550,11 +554,11 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $down = (int) ($ps['down'] ?? 0) + (int) ($ps['degraded'] ?? 0);
     $pct = $cov['percent'] ?? null;
     // no tile for connections when there are none, and none for "devices covered": it counted computers that only answered, next to the ClamAV numbers below
-    $o .= rmmxKpiGrid(array_merge(count($providers) > 0 ? [['icon' => 'fa-plug', 'value' => (string) (int) ($ps['ok'] ?? 0) . '/' . count($providers), 'label' => 'Connections healthy', 'tone' => $down > 0 || (int) ($ps['ok'] ?? 0) < count($providers) ? 'warn' : 'ok', 'sub' => $down > 0 ? $down . ' need attention' : '']] : [], [
-        ['icon' => 'fa-bug', 'value' => (string) (int) ($sev['critical'] ?? 0), 'label' => 'Critical findings', 'tone' => (int) ($sev['critical'] ?? 0) > 0 ? 'danger' : 'neutral', 'sub' => (int) ($sev['high'] ?? 0) . ' high'],
+    $o .= rmmxKpiGrid(array_merge(count($providers) > 0 ? [['icon' => 'fa-plug', 'value' => (string) (int) ($ps['ok'] ?? 0) . '/' . count($providers), 'label' => 'Connections healthy', 'tone' => $down > 0 ? 'warn' : ((int) ($ps['ok'] ?? 0) === count($providers) ? 'ok' : ((int) ($ps['ok'] ?? 0) === 0 ? 'neutral' : 'warn')), 'sub' => $down > 0 ? $down . ' need attention' : '']] : [], [
+        ['icon' => 'fa-bug', 'value' => (string) (int) ($sev['critical'] ?? 0), 'label' => 'Critical findings', 'tone' => (int) ($sev['critical'] ?? 0) > 0 ? 'danger' : 'neutral', 'sub' => (int) ($sev['high'] ?? 0) > 0 ? (int) $sev['high'] . ' high' : ''],
         ['icon' => 'fa-clipboard-list', 'value' => (string) (int) ($fin['open_total'] ?? 0), 'label' => 'Open findings', 'tone' => 'neutral'],
         ['icon' => 'fa-hourglass-half', 'value' => (string) (int) ($stale['signatures_count'] ?? 0), 'label' => 'Stale signatures', 'tone' => (int) ($stale['signatures_count'] ?? 0) > 0 ? 'warn' : 'neutral',
-            'sub' => (int) ($stale['rules_count'] ?? 0) . ' stale rule sets'],
+            'sub' => (int) ($stale['rules_count'] ?? 0) > 0 ? (int) $stale['rules_count'] . ' stale rule sets' : ''],
     ]));
     $pass = rivetSecLastStatusPass($ctx['mysqli']);
     $o .= '<p class="small text-muted mb-3"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>ClamAV status pass: ' . ($pass !== null ? 'last ran ' . rmmH(strip_tags(rivetRmmAutoUtc($pass))) . '; it runs every 15 minutes and asks computers that never answered, or last answered over a day ago.' : 'has not run yet (it runs every 15 minutes once ClamAV is switched on and a computer reports ClamAV support).') . '</p>';
@@ -751,6 +755,12 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
 
         return $vm;
     }
+    // Each department is a live read of the manager: with several, the company-wide view asks only when told to.
+    if ($clientId === 0 && count($ids) > 1 && !isset($_GET['agents'])) {
+        $vm['deferred'] = true;
+
+        return $vm;
+    }
     $answered = 0;
     $firstError = '';
     foreach ($ids as $cid) {
@@ -779,11 +789,43 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
 
         return $vm;
     }
+    if (count($ids) > 1) {
+        $vm['groups'] = rivetSecGroupCounts($vm['groups'], $vm['agents']);
+    }
     usort($vm['agents'], static fn (array $x, array $y): int => strcasecmp((string) ($x['name'] ?? ''), (string) ($y['name'] ?? '')));
     $vm['capped'] = count($vm['agents']) > 500;
     $vm['agents'] = array_slice($vm['agents'], 0, 500);
 
     return $vm;
+}
+
+/**
+ * Under one company-wide connection Core counts a group per department, so the list read from the first department is only that department's. Across departments
+ * the count is taken from the agents listed; a larger number the manager itself reports is kept.
+ *
+ * @param list<array<string,mixed>> $groups
+ * @param list<array<string,mixed>> $agents
+ * @return list<array{name:string,agent_count:int}>
+ */
+function rivetSecGroupCounts(array $groups, array $agents): array
+{
+    $listed = [];
+    foreach ($agents as $a) {
+        foreach (is_array($a['groups'] ?? null) ? $a['groups'] : [] as $g) {
+            $listed[(string) $g] = ($listed[(string) $g] ?? 0) + 1;
+        }
+    }
+    $out = [];
+    foreach ($groups as $g) {
+        $out[(string) ($g['name'] ?? '')] = max((int) ($g['agent_count'] ?? 0), $listed[(string) ($g['name'] ?? '')] ?? 0);
+    }
+    foreach ($listed as $name => $n) {
+        $out[$name] = max($out[$name] ?? 0, $n);
+    }
+    unset($out['']);
+    ksort($out);
+
+    return array_map(static fn (string $name, int $n): array => ['name' => $name, 'agent_count' => $n], array_map('strval', array_keys($out)), array_values($out));
 }
 
 function rivetSecAgentStatusPill(string $status): string

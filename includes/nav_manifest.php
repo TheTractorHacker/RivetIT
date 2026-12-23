@@ -50,7 +50,7 @@ function rivetNavUrls(): array
         ], 'aliases' => ['rmm_software_report_csv.php' => 'software_report']],
         'logs' => ['url' => '/agent/rmm_logs.php', 'icon_fa' => 'fa-scroll'],
         'security' => ['icon_fa' => 'fa-user-shield', 'tabs' => [
-            'overview' => '/agent/security.php', 'agents' => '/agent/security_agents.php', 'wazuh' => '/agent/security_wazuh.php', 'clamav' => '/agent/security_clamav.php',
+            'overview' => '/agent/security.php', 'apps' => '/agent/security_apps.php', 'agents' => '/agent/security_agents.php', 'wazuh' => '/agent/security_wazuh.php', 'clamav' => '/agent/security_clamav.php',
             'threats' => '/agent/security_threats.php', 'quarantine' => '/agent/security_quarantine.php', 'scans' => '/agent/security_scans.php', 'findings' => '/agent/security_findings.php',
         ]],
         'modules' => ['url' => '/admin/modules.php', 'icon_fa' => 'fa-toggle-on'],
