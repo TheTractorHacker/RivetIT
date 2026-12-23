@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **A restore run as root now stops its temporary test database server.** On the beta branch it kept running after the restore (no network port; released versions are not affected). If you restored on beta, stop a leftover when no restore is running: `sudo pkill -f '(mariadbd|mysqld) .*/rivetit-restore-test\.'` (a restart of the computer stops it too).
 - **Temporary copies of `config.php`** made while it is rewritten are private, are removed when the script is stopped, and `deploy/update.sh` deletes ones older than an hour that a killed run left.
 - **RivetIT needs MariaDB 10.6 or newer:** on MySQL, setup, `deploy/install.sh`, the Update page, `deploy/update.sh` and `update_cli.php` now refuse with the reason before anything changes, instead of stopping part way through the database update. If you run on MySQL, stay on your version and see docs/DEPLOYMENT.md, "RivetIT needs MariaDB". The update to this release itself is run by the old updater, which fetches the files before the database step is refused; the message says how to go back.
 - **Web server routes notice:** it now says that nothing applies the change by itself and gives both commands, the one that shows the change and the one that applies exactly it.
