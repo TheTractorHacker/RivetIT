@@ -115,7 +115,7 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
         <p class="text-muted">
             Stored secrets (mail passwords, API keys, webhook secrets, two-factor seeds) are sealed with a key from the key file, outside the web
             root. Each key has an id, a creation date and a fingerprint. To rotate: add a key, run the rewrap until nothing is left on the old
-            key, keep the old key for one backup cycle, then retire it. <strong>Keep an offline copy of the key file, separate from the database
+            key, then retire it. An old database dump still needs the key it was written with, so keep a copy of the old key file as long as your oldest backup. <strong>Keep an offline copy of the key file, separate from the database
             backup and the backup passphrase.</strong>
         </p>
 

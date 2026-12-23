@@ -31,7 +31,7 @@ Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.
 
 ## Rotation
 
-`keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep the old key for one backup cycle -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
+`keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep a copy of the old key file as long as the oldest backup you keep (an old database dump still needs the old key) -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
 
 ## Repairing a removed key
 
@@ -74,6 +74,8 @@ os.rename(tmp, now)
 print('Key %s is back. The file as it was: %s.before-repair' % (kid, now))
 REPAIR
 ```
+
+An old database dump still needs the key it was written with: after retiring a key, keep a copy of the old key file as long as your oldest backup.
 
 Then reload Administration > Security: the message is gone. Run the rewrap until it moves nothing, and only then retire a key. Save the key file off the server again, and delete the `.before-repair` file.
 
