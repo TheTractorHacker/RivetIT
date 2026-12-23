@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 - **Encryption keys:** new server tool `deploy/keys.sh` creates, adds, activates and retires keys without running application code as root. It keeps a copy of the previous file, puts it back if the app can no longer open a stored secret, and prints no key.
 - **Automatic tool refresh:** a copy of the tools with a file missing is completed on the next run, also when the version is unchanged, and `--status` says `incomplete` until then. The server tools also check who owns their `lib/` folder before running as root.
+- **Encryption keys:** the rewrap and the per-key use count now cover every value sealed under the key file. Run the rewrap again before retiring an old key.
 - **Web server routes:** `apply-web-routes.sh --install-root-copy` was removed and now changes nothing. The routes tool is part of the root-owned copy of the tools, which replaces a copy the old option made (docs/DEPLOYMENT.md, "Running the server tools as root").
 - **Older root tools:** tools installed from 26.10.91 or earlier cannot refresh themselves with `update.sh --refresh-tooling` on the standard git of Ubuntu 22.04 and 24.04. The Update and Backup pages now show the fresh-download commands for them instead.
 - **Server commands:** every instruction now starts server tools from the root-owned copy or from a fresh download made by root. The tool installer and the build host setup refuse to run as root from a folder another account owns. The build host setup needs `--app-dir` when started from the root-owned copy.
