@@ -598,9 +598,12 @@ apt_install_if_missing() {
 # RivetIT needs MariaDB (its database updates do not run on MySQL). Refused before apt: installing mariadb-server over a MySQL server
 # would replace it.
 refuse_mysql_server() {
-    local v=""
-    command -v mysqld >/dev/null 2>&1 || return 0
-    v="$(mysqld --version 2>/dev/null || true)"
+    local v="" d=""
+    # MariaDB ships mariadbd; its version text can be set to anything, so the name is not judged when that is there
+    { ! command -v mariadbd >/dev/null 2>&1 && [[ ! -x /usr/sbin/mariadbd ]]; } || return 0
+    for d in "$(command -v mysqld || true)" /usr/sbin/mysqld /usr/local/mysql/bin/mysqld; do
+        [[ -n "${d}" && -x "${d}" ]] && { v="$("${d}" --version 2>/dev/null || true)"; break; }
+    done
     [[ -z "${v}" || "${v}" == *MariaDB* ]] || die "This machine runs MySQL (${v}). RivetIT needs MariaDB 10.6 or newer. Nothing was changed. Use a machine without MySQL, or move to MariaDB first: docs/DEPLOYMENT.md, \"RivetIT needs MariaDB\"."
 }
 
@@ -821,9 +824,18 @@ provision_database() {
 user=root
 EOF
 
-    local server_version
+    # The name alone never refuses a server (a proxy or --version= can rewrite it): MySQL is a server that answers and has none of MariaDB's own.
+    local server_version executable aria
     server_version="$(mysql --defaults-extra-file="${defaults_file}" -N -e 'SELECT VERSION()' 2>/dev/null || true)"
-    [[ -z "${server_version}" || "${server_version}" == *MariaDB* ]] || die "The database server is not MariaDB (it reports ${server_version}). RivetIT needs MariaDB 10.6 or newer. No database was created."
+    if [[ "${server_version}" != *MariaDB* ]]; then
+        executable="$(mysql --defaults-extra-file="${defaults_file}" --comments -N -e 'SELECT 0 /*M! +1 */' 2>/dev/null || true)"
+        aria="$(mysql --defaults-extra-file="${defaults_file}" -N -e "SHOW VARIABLES LIKE 'aria_block_size'" 2>/dev/null)" || aria="unknown"
+        if [[ -n "${server_version}" && "${executable}" == "0" && -z "${aria}" ]]; then
+            die "The database server is MySQL (it reports ${server_version}). RivetIT needs MariaDB 10.6 or newer. No database was created."
+        elif [[ "${executable}" != "1" && ( -z "${aria}" || "${aria}" == "unknown" ) ]]; then
+            warn "Could not tell whether this database server is MariaDB (it reports '${server_version}'). RivetIT needs MariaDB 10.6 or newer; going on."
+        fi
+    fi
 
     # Least privilege: SELECT/INSERT/UPDATE/DELETE for normal operation, plus
     # CREATE/ALTER/DROP/INDEX because the app's own versioned migration

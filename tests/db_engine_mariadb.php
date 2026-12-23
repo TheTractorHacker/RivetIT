@@ -12,10 +12,17 @@ require_once "$root/includes/db_engine.php";
 $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) $fails++; };
 
-foreach (['10.6.28-MariaDB-ubu2204', '11.8.3-MariaDB-0+deb13u1', '5.5.5-10.11.6-MariaDB-0+deb12u1-log', '10.11.6-MariaDB-log', '12.0.1-mariadb', ''] as $v) {
-    $ok(dbEngineProblemText($v) === '', "accepted: '$v'");
+foreach (['10.6.28-MariaDB-ubu2204', '11.8.3-MariaDB-0+deb13u1', '5.5.5-10.11.6-MariaDB-0+deb12u1-log', '10.11.6-MariaDB-log', '12.0.1-mariadb'] as $v) {
+    $ok(dbEngineKind($v, null, null) === 'mariadb', "MariaDB by its name: '$v'");
+}
+foreach (['8.0.36', '5.5.30 (ProxySQL)', 'our-database-1.0', ''] as $v) {
+    $ok(dbEngineKind($v, '1', false) === 'mariadb' && dbEngineKind($v, '0', true) === 'mariadb', "MariaDB by what it can do, whatever it calls itself: '$v'");
+}
+foreach ([['8.0.36', null, null], ['8.0.36', '0', null], ['8.0.36', null, false], ['', '0', false]] as [$v, $e, $a]) {
+    $ok(dbEngineKind($v, $e, $a) === 'unclear', "cannot be told, so not refused: '$v' " . var_export($e, true) . ' ' . var_export($a, true));
 }
 foreach (['8.0.46', '8.4.3', '5.7.44-log', '8.0.36-28.1 Percona Server', '5.5.30 (ProxySQL)', '8.0.11-TiDB-v7.5.0'] as $v) {
+    $ok(dbEngineKind($v, '0', false) === 'mysql', "MySQL: answered, with nothing of MariaDB's: $v");
     $p = dbEngineProblemText($v);
     $ok(str_starts_with($p, DB_ENGINE_HEADLINE) && str_contains($p, $v) && str_contains($p, 'docs/DEPLOYMENT.md'), "refused, with the version and where to read: $v");
 }
@@ -25,6 +32,8 @@ $sock = (string) getenv('RIVETIT_TEST_DB_SOCK');
 $cred = [(string) getenv('RIVETIT_TEST_DB_USER'), (string) getenv('RIVETIT_TEST_DB_PASS'), (string) getenv('RIVETIT_TEST_DB_NAME')];
 $db = new mysqli('localhost', $cred[0], $cred[1], $cred[2], 0, $sock !== '' ? $sock : null);
 $ok(dbEngineProblem($db) === '', 'the real MariaDB test server is accepted');
+$ok((string) $db->query('SELECT 0 /*M! +1 */')->fetch_row()[0] === '1' && $db->query("SHOW VARIABLES LIKE 'aria_block_size'")->num_rows === 1,
+    'and it answers both feature questions as MariaDB, so its name is not needed');
 
 // a proxy in between: it greets the client with its own MySQL version, the queries still go to MariaDB
 if ($sock !== '' && trim((string) shell_exec('command -v python3')) !== '') {

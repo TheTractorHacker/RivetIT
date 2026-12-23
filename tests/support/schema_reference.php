@@ -14,7 +14,7 @@ $st->bind_param('s', $argv[2]);
 $st->execute();
 $tables = [];
 foreach ($st->get_result() as $c) {
-    $tables[$c['TABLE_NAME']][$c['COLUMN_NAME']] = $c['COLUMN_TYPE'];
+    $tables[$c['TABLE_NAME']][$c['COLUMN_NAME']] = preg_replace('~\s*/\*.*?\*/~', '', $c['COLUMN_TYPE']);   // /* mariadb-5.3 */: not every version says it
 }
 if ($tables === []) {
     fwrite(STDERR, "no tables in {$argv[2]}\n");
