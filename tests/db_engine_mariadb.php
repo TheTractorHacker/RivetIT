@@ -68,9 +68,9 @@ $at = static function (string $file, string $first, string $then) use ($root): b
 $ok($at('setup/index.php', 'dbEngineProblem($conn)', 'file_put_contents'), 'setup: before config.php is written');
 $ok($at('scripts/setup_cli.php', 'dbEngineProblem($conn)', 'db.sql'), 'setup_cli: before db.sql');
 $ok($at('admin/database_updates.php', 'dbEngineProblem($mysqli)', '$rivetit_db_version'), 'database_updates.php: before the first step');
-$ok($at('includes/db_privileges.php', 'dbEngineProblem($db)', 'SHOW GRANTS'), 'the update preflight asks it first');
+$ok($at('includes/db_privileges.php', 'dbEngineProblem($db)', "mysqli_query($db, 'SHOW GRANTS')"), 'the update preflight asks it first');
 $ok($at('scripts/update_cli.php', 'dbPrivilegeProblem($mysqli)', 'require_once "../functions.php"'), 'update_cli: before a pull');
 $ok($at('admin/post/update.php', 'dbPrivilegeProblem($mysqli)', 'updatePreflight'), 'Update App on the page: before the pull');
-$ok($at('deploy/install.sh', "    refuse_mysql_server\n", 'setup_logging'), 'install.sh: before packages are installed');
+$ok($at('deploy/install.sh', "    refuse_mysql_server\n", "    setup_logging\n"), 'install.sh: before packages are installed');
 $ok($at('deploy/install.sh', 'SELECT VERSION()', 'CREATE DATABASE IF NOT EXISTS'), 'install.sh: before the database is created');
 exit($fails === 0 ? 0 : 1);
