@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7e38661a677b502315ff3baace9ea623",
+    "content-hash": "71bd4b35135eb0c60a79f3d77d2e4f2e",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -1939,12 +1939,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/TheTractorHacker/rivet-core",
-                "reference": "72a9c8dba6fe361ade71034c1a41580b6e315192"
+                "reference": "a09651c91e000d0e0dc6762311d383f9f5c7c4e5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/TheTractorHacker/rivet-core/zipball/72a9c8dba6fe361ade71034c1a41580b6e315192",
-                "reference": "72a9c8dba6fe361ade71034c1a41580b6e315192",
+                "url": "https://api.github.com/repos/TheTractorHacker/rivet-core/zipball/a09651c91e000d0e0dc6762311d383f9f5c7c4e5",
+                "reference": "a09651c91e000d0e0dc6762311d383f9f5c7c4e5",
                 "shasum": ""
             },
             "require": {
@@ -1994,7 +1994,7 @@
                 "issues": "https://github.com/TheTractorHacker/rivet-core/issues",
                 "source": "https://github.com/TheTractorHacker/rivet-core"
             },
-            "time": "2026-12-23T14:20:12+00:00"
+            "time": "2026-12-23T14:31:07+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",
