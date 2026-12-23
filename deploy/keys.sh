@@ -28,6 +28,9 @@ fi
 #     add-key [--no-activate]    add a new random key and make it the active one
 #     set-active <kid>           choose the key new values are sealed with
 #     retire <kid> [--force]     remove a key that is not active and that no stored value uses
+#     restore-key <kid> --from=<older copy> [--fingerprint=<16 hex>]
+#                                put a removed key back; it has to open a value sealed with that id first (with no such value: give the
+#                                fingerprint). A second run says there is nothing to do.
 #     secure-folder              make the key file's folder root's alone, when the web server can write it
 #   --keyfile=<path>             another key file than /etc/rivetit/keys.json
 #

@@ -13,6 +13,12 @@ mkdir -p "$T/app" "$T/bin" "$T/kf" "$T/bak"; : > "$T/app/config.php"
 cat > "$T/bin/php" <<FAKE
 #!/usr/bin/env bash
 copy="\${3:-}"
+if [[ "\$1" == -* ]]; then exit 9; fi
+if [[ "\$1" == */key_probe.php ]]; then
+    key="\$(cat)"
+    if [[ -f "$T/untried" ]]; then echo "TRIED 0 OPENED 0"; elif [[ "\${key}" == "\$(cat "$T/right" 2>/dev/null)" ]]; then echo "TRIED 3 OPENED 3"; else echo "TRIED 3 OPENED 0"; fi
+    exit 0
+fi
 [[ ! -f "$T/slow" ]] || sleep 5
 [[ ! -f "$T/dead" ]] || exit 3
 [[ ! -f "$T/slowcopy" || -z "\${copy}" ]] || sleep 5
@@ -76,6 +82,20 @@ held=0; for f in "$T/bak"/*/keys-*.json; do python3 -c 'import json,sys; sys.exi
 own_k1() { python3 -c 'import json,secrets,sys; k=secrets.token_hex(32); json.dump({"version":1,"active":"k1","keys":{"k1":{"key":k}}},open(sys.argv[1],"w")); print(k)' "$T/two/keys.json"; }
 first_k1="$(own_k1)"; two add-key; own_k1 >/dev/null; for i in 1 2 3 4 5 6 7; do two add-key; printf '{"version":1,"active":"k1","keys":{"k1":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["keys"]["k1"]))' "$T/two/keys.json")" > "$T/two/keys.json"; done
 d2="$(dirname "$(grep -l "$T/two/keys.json" "$T/bak"/*/key-file-path.txt)")"; grep -lF "$first_k1" "$d2"/keys-*.json >/dev/null && ok "pruning compares id and key" || bad "prune by id"
+# restore-key: a removed key comes back from an older copy, once it has shown that it is the right one
+rk="$T/rk"; mkdir -p "$rk"; printf '{"version":1,"active":"k2","keys":{"k2":{"key":"%s"}}}' "$(openssl rand -hex 32)" > "$T/kf/keys.json"; cp "$T/kf/keys.json" "$T/before.json"
+good="$(openssl rand -hex 32)"; echo "$good" > "$T/right"; k2="$(entry k2)"
+printf '{"keys":{"k1":{"key":"%s"}}}' "$good" > "$rk/good.json"; printf '{"keys":{"k1":{"key":"%s"}}}' "$(openssl rand -hex 32)" > "$rk/bad.json"
+keys restore-key k1 --from="$rk/bad.json"; [[ $? -ne 0 ]] && grep -q "This is not the key" "$T/out" && unchanged && ok "restore-key: a wrong key under the right id is refused" || bad "wrong key"
+keys restore-key k9 --from="$rk/good.json"; [[ $? -ne 0 ]] && unchanged && ok "restore-key: an id the copy does not hold" || bad "absent id"
+: > "$T/untried"; keys restore-key k1 --from="$rk/good.json"; rc=$?; [[ $rc -ne 0 ]] && grep -q "fingerprint" "$T/out" && unchanged && ok "restore-key: an id no value uses needs its fingerprint" || bad "untried"
+keys restore-key k1 --from="$rk/good.json" --fingerprint=0000000000000000; [[ $? -ne 0 ]] && unchanged && ok "restore-key: a wrong fingerprint is refused" || bad "wrong fingerprint"
+rm "$T/untried"
+keys restore-key k1 --from="$rk/good.json" && [[ "$(kids)" == "k1 k2 k2" && "$(entry k2)" == "$k2" ]] && grep -q "opened 3 of 3" "$T/out" && ! grep -qF "$good" "$T/out" && ok "restore-key: the key is back, the active key stays, no key printed" || bad "restore"
+n="$(find "$T/bak" -name 'keys-*.json' | wc -l)"; keys restore-key k1 --from="$rk/good.json" && grep -q "Nothing to do" "$T/out" && [[ "$(find "$T/bak" -name 'keys-*.json' | wc -l)" == "$n" ]] && ok "restore-key: a second run has nothing to do" || bad "second run"
+printf '{"version":1,"active":"k1","keys":{"k2":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["keys"]["k2"]))' "$T/kf/keys.json")" > "$T/kf/keys.json"
+keys restore-key k1 --from="$rk/good.json" && [[ "$(kids)" == "k1 k2 k1" ]] && ok "restore-key: also when the missing key is the active one" || bad "restore active"
+rm "$T/right"
 # text in the key file never reaches the terminal as it is
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["keys"]["k1"]["created"]="\x1b]0;x\x07"; json.dump(d,open(sys.argv[1],"w"))' "$T/two/keys.json"
 two status && ! grep -q $'\x1b' "$T/out" && grep -q "created unknown" "$T/out" && ok "a created text that is no date is not printed" || bad "created"

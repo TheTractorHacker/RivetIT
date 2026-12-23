@@ -16,7 +16,7 @@ def args():
     for x in sys.argv[1:]:
         if x.startswith('--') and '=' in x:
             k, v = x[2:].split('=', 1)
-            if k not in ('app-dir', 'web-user', 'keyfile', 'backup-dir'):
+            if k not in ('app-dir', 'web-user', 'keyfile', 'backup-dir', 'from', 'fingerprint'):
                 raise Stop('Unknown option --%s.' % k)
             a[k] = v
         elif x in ('--fresh', '--no-activate', '--force'):
@@ -26,9 +26,11 @@ def args():
         else:
             rest.append(x)
     cmd = rest[0] if rest else ''
-    want = {'status': 0, 'generate': 0, 'add-key': 0, 'set-active': 1, 'retire': 1, 'secure-folder': 0}
+    want = {'status': 0, 'generate': 0, 'add-key': 0, 'set-active': 1, 'retire': 1, 'secure-folder': 0, 'restore-key': 1}
     if cmd not in want or len(rest) != 1 + want[cmd]:
-        raise Stop('Commands: status, generate [--fresh], add-key [--no-activate], set-active <kid>, retire <kid> [--force], secure-folder. See --help.')
+        raise Stop('Commands: status, generate [--fresh], add-key [--no-activate], set-active <kid>, retire <kid> [--force], restore-key <kid> --from=<older copy>, secure-folder. See --help.')
+    if (cmd == 'restore-key') != bool(a.get('from')) or (a.get('fingerprint') and cmd != 'restore-key'):
+        raise Stop('--from=<older copy of the key file> goes with restore-key, and restore-key needs it.')
     a['cmd'], a['kid'] = cmd, (rest[1] if len(rest) > 1 else None)
     a['root'] = os.geteuid() == 0
     return a
@@ -49,7 +51,7 @@ def key_bytes(entry):
     raise Stop('A key in the file is neither 64 hex characters nor base64.')
 
 
-def parse(data):
+def parse(data, need_active=True):
     """The same rules as RivetCore\\Crypto\\KeyRing: ids, 32 bytes, not trivial, no two the same, the active one exists."""
     try:
         d = json.loads(data.decode('utf-8'))
@@ -63,7 +65,7 @@ def parse(data):
         if not KID.match(kid) or len(raw) != 32 or len(set(raw)) < 8 or raw in seen:
             raise Stop('The key file holds an unusable key id or key: %r.' % kid[:40])
         seen.add(raw)
-    if d.get('active') is not None and d.get('active') not in keys:
+    if need_active and d.get('active') is not None and d.get('active') not in keys:
         raise Stop('The active key id in the key file is not in the file.')
     return d
 
@@ -244,12 +246,12 @@ def secure_folder(a):
         print('Also in %s and not owned by root, left as they are (check them): %s' % (folder, ', '.join(repr(n) for n in others)))
 
 
-def run_apart(cmd, cwd):
+def run_apart(cmd, cwd, feed=None):
     """A command for the web user, in a session of its own (it gets no terminal of root's); the whole group goes when it is stopped."""
-    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True,
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL if feed is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, start_new_session=True,
                           env={'PATH': os.environ.get('PATH', '/usr/sbin:/usr/bin:/sbin:/bin'), 'LANG': 'C'}) as p:
         try:
-            out, _ = p.communicate(timeout=300)
+            out, _ = p.communicate(feed, timeout=300)
         except BaseException:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
@@ -259,18 +261,22 @@ def run_apart(cmd, cwd):
     return p.returncode, out
 
 
-def check(a, keyfile=None):
-    """Ask the app, as the web user, what it can open. Its answer is text; nothing of it goes into the key file except (generate) its own config.php key."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'key_check.php')
-    cmd = ['php', script, a['app-dir']] + ([keyfile] if keyfile else [])
+def as_web(a, script, args, feed=None):
+    """One of this tool's own scripts, run by the web user on the app. Its output, or None."""
+    cmd = ['php', os.path.join(os.path.dirname(os.path.abspath(__file__)), script), a['app-dir']] + args
     if a['root']:
         cmd = ['runuser', '-u', a['web-user'], '--', 'sh', '-c', 'umask 022; exec "$@"', 'sh'] + cmd
     try:
-        code, stdout = run_apart(cmd, '/')
+        code, stdout = run_apart(cmd, '/', feed)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    lines = stdout[:2_000_000].decode('ascii', 'replace').splitlines()
-    if code != 0 or not lines or lines[-1] != 'DONE':
+    return stdout[:2_000_000].decode('ascii', 'replace').splitlines() if code == 0 else None
+
+
+def check(a, keyfile=None):
+    """Ask the app, as the web user, what it can open. Its answer is text; nothing of it goes into the key file except (generate) its own config.php key."""
+    lines = as_web(a, 'key_check.php', [keyfile] if keyfile else [])
+    if not lines or lines[-1] != 'DONE':
         return None
     out = {'open': {}, 'use': {}, 'seal': None, 'source': None, 'path': None, 'legacy': '', 'vault': None}
     for line in lines:
@@ -345,6 +351,38 @@ def prune(a, d):
             os.unlink(path)
 
 
+def older_key(a):
+    """The entry to put back, from the older copy, and only after it has shown that it is the right one."""
+    kid = a['kid']
+    source = os.path.abspath(a['from'])
+    try:
+        keys = json.loads(read_file(source).decode())['keys']
+        if kid not in keys:
+            raise Stop('Key "%s" is not in %s. Try another copy. Nothing was changed.' % (kid, source))
+        entry = keys[kid]
+        raw = key_bytes(entry)
+    except (ValueError, KeyError, TypeError):
+        raise Stop('%s is not a key file. Nothing was changed.' % source)
+    if len(raw) != 32:
+        raise Stop('Key "%s" in %s is not a 32 byte key. Nothing was changed.' % (kid, source))
+    lines = as_web(a, 'key_probe.php', [kid], raw.hex().encode()) or []
+    answer = lines[-1].split() if lines else []
+    if len(answer) != 4 or answer[0] != 'TRIED' or answer[2] != 'OPENED' or not (answer[1].isdigit() and answer[3].isdigit()):
+        raise Stop('The app could not try the key on the stored values. Nothing was changed.')
+    tried, opened = int(answer[1]), int(answer[3])
+    if tried and not opened:
+        raise Stop('This is not the key: it opens none of the %d values tried that are sealed with "%s". Try another copy. Nothing was changed.' % (tried, kid))
+    mine = fingerprint(entry)
+    want = a.get('fingerprint')
+    if want and want != mine:
+        raise Stop('The key in this copy has fingerprint %s, not %s. Nothing was changed.' % (mine, re.sub(r'[^0-9a-f]', '?', want[:16])))
+    if not tried and not want:
+        raise Stop('No stored value uses "%s", so the key cannot be tried. If you know its fingerprint, add --fingerprint=<it>; this copy has %s. '
+                   'Nothing was changed.' % (kid, mine))
+    a['proof'] = 'It opened %d of %d stored values tried.' % (opened, tried) if tried else 'Its fingerprint matches.'
+    return entry
+
+
 def change(a, old, before):
     """The new ring, computed here. Existing entries are carried over untouched; only the asked-for change is made."""
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -365,6 +403,11 @@ def change(a, old, before):
             raw = secrets.token_bytes(32)
         return {'version': 1, 'active': new_kid, 'keys': {new_kid: {'key': raw.hex(), 'created': stamp}}}, new_kid
     d = dict(old, keys=dict(old['keys']))
+    if cmd == 'restore-key':
+        if d.get('active') not in (None, kid) and d.get('active') not in d['keys']:
+            raise Stop('The active key "%s" is missing too: restore that one first.' % re.sub(r'[^A-Za-z0-9_.-]', '?', str(d.get('active'))[:32]))
+        d['keys'][kid] = older_key(a)
+        return d, kid
     if cmd == 'add-key':
         if new_kid in d['keys']:
             raise Stop('Could not pick a free key id; run it again.')
@@ -433,7 +476,14 @@ def run():
     if a['cmd'] != 'generate' and not exists:
         raise Stop('There is no key file at %s. Run generate first.' % path)
     old_data = read_file(path) if exists else None
-    old = parse(old_data) if exists else None
+    restoring = a['cmd'] == 'restore-key'
+    old = parse(old_data, need_active=not restoring) if exists else None
+    if restoring:
+        if not KID.match(a['kid']):
+            raise Stop('That is not a key id.')
+        if a['kid'] in old['keys']:
+            print('Key "%s" is already in %s. Nothing to do.' % (a['kid'], path))
+            return
 
     before = check(a)
     if before is None:
@@ -480,8 +530,11 @@ def run():
                 raise Stop('The change failed AND the previous key file could not be put back (%s). %s now holds the changed file. %s'
                            % (e, path, 'Copy %s over it as root.' % kept if old_data is not None else 'Remove it as root.'))
 
-    what = {'generate': 'Created', 'add-key': 'Added key %s to' % kid, 'set-active': 'Made %s active in' % kid, 'retire': 'Removed key %s from' % kid}[a['cmd']]
+    what = {'generate': 'Created', 'add-key': 'Added key %s to' % kid, 'set-active': 'Made %s active in' % kid, 'retire': 'Removed key %s from' % kid,
+            'restore-key': 'Put key %s back into' % kid}[a['cmd']]
     print('%s %s.' % (what, path))
+    if restoring:
+        print(a['proof'])
     status(a, data)
     n = len(before['open'])
     print('Checked (a sample, up to 5 of each kind): the app opens the %d stored secret(s) it opened before, with the file and with a copy of it.' % n if n
@@ -490,6 +543,9 @@ def run():
     print('It is as secret as the passwords it protects: move it over an encrypted connection only.')
     if a['cmd'] == 'add-key':
         print('Then move the stored values: sudo -u %s php %s/scripts/rewrap_cli.php' % (a['web-user'] or '<web user>', a['app-dir']))
+    if restoring:
+        print('Now check that every value opens: sudo -u %s php %s/scripts/rewrap_cli.php --dry-run must report 0 failed.'
+              % (a['web-user'] or '<web user>', a['app-dir']))
     if a['cmd'] == 'retire':
         print('If other sites on this server share this file, only this one was checked.')
 

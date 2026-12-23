@@ -60,4 +60,37 @@ $ok($dek !== null && VaultV3::instanceDek($db) === $dek, 'the vault data key sti
 $ok(decryptSetting($stored($all['the Okta token'])) === 'okta-value' && decryptSetting($stored($all['the agent build token']), 'agent_build.github_token') === 'build-value', 'both tokens open');
 $ok(SettingsCrypto::vault()->envelope()->open($stored($all['the integration secret']), $ctx) === 'integration-value', 'the integration secret opens');
 
+// a server where a key is already gone: it is noticed, and everything opens again once the older copy is back
+KeyStore::reset();
+copy("$tmp/keys.json", "$tmp/older.json");
+$gone = (string) KeyStore::load()->ring->activeKid();
+KeyAdmin::addKey(true);
+$ring = json_decode((string) file_get_contents("$tmp/keys.json"), true);
+unset($ring['keys'][$gone]);
+file_put_contents("$tmp/keys.json", json_encode($ring));
+KeyStore::reset();
+$missing = \ITFlow\Platform\Nightly::checkSealedKeys($db);
+$ok(($missing[$gone] ?? 0) >= 4, 'a removed key is noticed, with the number of values (' . ($missing[$gone] ?? 0) . ')');
+$ok((int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 1, 'and an alert is raised');
+copy("$tmp/older.json", "$tmp/keys.json");   // the repair itself is deploy/keys.sh restore-key (tests/deploy_key_tool.sh); here the older copy is put back by hand
+KeyStore::reset();
+$ok(\ITFlow\Platform\Nightly::checkSealedKeys($db) === [] && (int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 0, 'nothing is missing afterwards and the alert is cleared');
+VaultV3::forget();
+$ok(VaultV3::instanceDek($db) === $dek, 'the vault data key opens again');
+
+$keys = file_get_contents("$tmp/keys.json");
+file_put_contents("$tmp/keys.json", 'not a key file');
+KeyStore::reset();
+\ITFlow\Platform\Nightly::checkSealedKeys($db);
+$alerts = static fn (string $k): int => (int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = '$k'");
+$ok($alerts('crypto.key_file') === 1 && $alerts('crypto.key_missing') === 0, 'an unreadable key file is reported as that, not as missing keys');
+file_put_contents("$tmp/keys.json", $keys);
+KeyStore::reset();
+require_once "$root/includes/security_crypto.php";
+$typed = 'v3:madeup:AAAA';
+$saved = secWrapIfPlain($typed);
+$ok($saved !== $typed && decryptSetting($saved) === $typed, 'typed text that only begins like a sealed value is encrypted like any other');
+$one('UPDATE settings SET config_lifecycle_okta_token = ? WHERE company_id = 1', $typed);
+$ok(\ITFlow\Platform\Nightly::checkSealedKeys($db) === [] && $alerts('crypto.key_file') === 0 && $alerts('crypto.key_missing') === 0, 'and such text already stored raises no alarm');
+
 exit($fails === 0 ? 0 : 1);

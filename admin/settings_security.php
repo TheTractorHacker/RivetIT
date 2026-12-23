@@ -92,6 +92,7 @@ try {
         $kp_svc = new \ITFlow\Crypto\RewrapService($mysqli, (int) $session_user_id);
         $kp_inventory = $kp_svc->inventory();
         $kp_plan = $kp_svc->plan($kp_inventory);
+        $kp_missing = $kp_svc->missingKeys($kp_inventory);
     }
 } catch (\Throwable $e) {
     $kp_error = 'The stored values could not be inspected: ' . get_class($e);
@@ -114,7 +115,7 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
         <p class="text-muted">
             Stored secrets (mail passwords, API keys, webhook secrets, two-factor seeds) are sealed with a key from the key file, outside the web
             root. Each key has an id, a creation date and a fingerprint. To rotate: add a key, run the rewrap until nothing is left on the old
-            key, keep the old key for one backup cycle, then retire it. <strong>Keep an offline copy of the key file, separate from the database
+            key, then retire it. An old database dump still needs the key it was written with, so keep a copy of the old key file as long as your oldest backup. <strong>Keep an offline copy of the key file, separate from the database
             backup and the backup passphrase.</strong>
         </p>
 
@@ -131,8 +132,9 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
         </table>
 
         <?php foreach ($kp_status['warnings'] as $kp_w) { ?><div class="alert alert-warning py-2"><i class="fas fa-fw fa-exclamation-triangle me-1"></i><?php echo nullable_htmlentities($kp_w); ?></div><?php } ?>
-        <?php if ($kp_status['error']) { ?><div class="alert alert-danger py-2"><?php echo nullable_htmlentities($kp_status['error']); ?> Values written with the key file cannot be read until this is fixed.</div><?php } ?>
+        <?php if ($kp_status['error']) { ?><div class="alert alert-danger py-2"><?php echo nullable_htmlentities($kp_status['error']); ?> Values written with the key file cannot be read until this is fixed. The web server must be able to read <code><?php echo nullable_htmlentities((string) $kp_status['path']); ?></code>: owner root, group of the web server, mode 0640, in a folder it can enter. No key is missing because of this; do not repair or retire keys for it.</div><?php } ?>
         <?php if ($kp_error) { ?><div class="alert alert-danger py-2"><?php echo nullable_htmlentities($kp_error); ?></div><?php } ?>
+        <?php if (!empty($kp_missing)) { ?><div class="alert alert-danger py-2"><i class="fas fa-fw fa-exclamation-circle me-1"></i><?php echo (int) array_sum($kp_missing); ?> stored value(s) cannot be opened: they are sealed with a key that is not in the key file (<?php echo nullable_htmlentities(implode(', ', array_keys($kp_missing))); ?>). Keep every older copy of the key file, retire nothing, and put the key back with <code>keys.sh restore-key</code>: <code>docs/KEY_MANAGEMENT.md</code>, "Repairing a removed key".</div><?php } ?>
         <?php if ($kp_status['rotation_due']) { ?><div class="alert alert-warning py-2"><i class="fas fa-fw fa-history me-1"></i>The active key is <?php echo \ITFlow\Crypto\KeyAdmin::ROTATION_WARN_MONTHS; ?> months old or older. Plan a rotation.</div><?php } ?>
 
         <?php if ($kp_status['source'] === 'legacy') { ?>

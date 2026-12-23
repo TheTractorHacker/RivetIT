@@ -55,36 +55,101 @@ $ok($missing === [], 'every secret column is registered or listed as not under t
 $both = array_values(array_intersect(array_keys($registry), $notUnderTheKeyFile));
 $ok($both === [], 'no column is in both lists' . ($both ? ': ' . implode(', ', $both) : ''));
 
-// 2. A new file that seals anything has to be looked at: register what it writes, then add it here.
-$seals = [
-    'admin/database_updates.php', 'admin/oauth_microsoft_mail_callback.php', 'admin/post/ai_provider.php', 'admin/post/backup.php',
-    'admin/post/backup_recovery.php', 'admin/post/employee_workflow_templates.php', 'admin/post/identity_provider.php',
-    'admin/post/mailbox.php', 'admin/post/quality.php', 'admin/post/settings_calendar_sync.php', 'admin/post/settings_chat.php',
-    'admin/post/settings_comet.php', 'admin/post/settings_directory_sync.php', 'admin/post/settings_endpoint_agent.php',
-    'admin/post/settings_mail.php', 'admin/post/settings_manageengine_mdm.php', 'admin/post/settings_redis.php',
-    'admin/post/settings_rmm.php', 'admin/post/settings_security.php', 'admin/post/settings_unifi.php',
-    'admin/post/settings_webhooks.php', 'cron/mail_queue.php', 'cron/ticket_email_parser.php', 'functions.php',
-    'includes/rmm_agent_build.php', 'includes/rmm_bootstrap.php', 'includes/rmm_store_cli_bootstrap.php', 'includes/security_crypto.php',
-    'scripts/setup_cli.php', 'setup/index.php', 'src/Chat/ChatSettings.php', 'src/Core/Adapter/Endpoint/EndpointSecretBox.php',
-    'src/Core/Adapter/Security/SecurityEnvelope.php', 'src/Crypto/', 'src/Integration/IntegrationAuth.php',
-    'src/Integrations/ManageEngine/MysqliMdmTokenStore.php', 'src/Integrations/Microsoft/MysqliGraphTokenCache.php',
-    'src/KB/MediaToken.php', 'src/Oidc/KeyStore.php', 'src/Quality/QualityConfig.php', 'src/Recovery/RecoverySettings.php',
-    'src/Training/Settings/SettingsService.php', 'src/Webhooks/DestinationConfig.php', 'src/Workflow/LiveActionGateway.php',
+// 2. How often each file seals. A new seal, in a new file or in one listed here, fails until someone has looked at where it is stored:
+//    register the column in ColumnRegistry (whatever its name ends in: _enc, _key, _value, _url, _json), then change the number.
+$known = [
+    '.' => [
+        'admin/database_updates.php' => 1,
+        'admin/oauth_microsoft_mail_callback.php' => 2,
+        'admin/post/ai_provider.php' => 2,
+        'admin/post/backup.php' => 2,
+        'admin/post/backup_recovery.php' => 1,
+        'admin/post/employee_workflow_templates.php' => 1,
+        'admin/post/identity_provider.php' => 2,
+        'admin/post/mailbox.php' => 4,
+        'admin/post/settings_calendar_sync.php' => 1,
+        'admin/post/settings_chat.php' => 1,
+        'admin/post/settings_comet.php' => 3,
+        'admin/post/settings_directory_sync.php' => 4,
+        'admin/post/settings_endpoint_agent.php' => 1,
+        'admin/post/settings_mail.php' => 12,
+        'admin/post/settings_manageengine_mdm.php' => 3,
+        'admin/post/settings_redis.php' => 1,
+        'admin/post/settings_rmm.php' => 4,
+        'admin/post/settings_security.php' => 1,
+        'admin/post/settings_unifi.php' => 2,
+        'admin/post/settings_webhooks.php' => 1,
+        'cron/mail_queue.php' => 2,
+        'cron/ticket_email_parser.php' => 2,
+        'functions.php' => 2,
+        'includes/rmm_agent_build.php' => 1,
+        'includes/security_crypto.php' => 5,
+        'src/Audit/AuditService.php' => 1,
+        'src/Core/Adapter/Endpoint/EndpointSecretBox.php' => 1,
+        'src/Core/Adapter/Security/SecurityEnvelope.php' => 1,
+        'src/Crypto/FamilyReencryptor.php' => 1,
+        'src/Crypto/VaultV3.php' => 3,
+        'src/Integration/IntegrationAuth.php' => 1,
+        'src/Integrations/ManageEngine/MysqliMdmTokenStore.php' => 1,
+        'src/Integrations/Microsoft/MysqliGraphTokenCache.php' => 1,
+        'src/KB/MediaToken.php' => 1,
+        'src/Oidc/KeyStore.php' => 1,
+        'src/Platform/Nightly.php' => 1,
+        'src/Quality/QualityConfig.php' => 1,
+        'src/Training/Settings/SettingsService.php' => 1,
+        'src/Webhooks/DestinationConfig.php' => 1,
+        'src/Workflow/LiveActionGateway.php' => 1,
+    ],
+    'vendor/rivet/rivet-core/src' => [
+        'Automation/AutomationRuleStore.php' => 5,   // automation_rule secret_enc: not live in RivetIT (checked below)
+        'Crypto/Envelope.php' => 1,
+        'Crypto/SettingsVault.php' => 2,
+        'Crypto/VaultCipher.php' => 3,
+        'Crypto/VaultKeyWrap.php' => 2,
+        'Rmm/Admin/RmmAdmin.php' => 1,
+        'Rmm/Crypto/Signer.php' => 1,
+        'Rmm/Deploy/PackageParams.php' => 1,
+        'Rmm/Fields/CustomFieldService.php' => 1,
+        'Rmm/Job/JobExtras.php' => 1,
+        'Rmm/Store/DataStoreSwitch.php' => 1,
+        'Security/SecurityIntegrationStore.php' => 1,
+    ],
 ];
-$new = [];
-foreach (['admin', 'agent', 'api', 'client', 'cron', 'guest', 'includes', 'kiosk', 'plugins_local', 'post', 'scripts', 'setup', 'src', '.'] as $dir) {
-    if (!is_dir("$root/$dir")) continue;
-    $files = $dir === '.' ? new ArrayIterator(array_map(static fn ($p) => new SplFileInfo($p), glob("$root/*.php")))
-        : new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$root/$dir", FilesystemIterator::SKIP_DOTS));
-    foreach ($files as $f) {
-        if ($f->getExtension() !== 'php') continue;
-        $rel = ltrim(str_replace([$root . '/./', $root . '/'], '', $f->getPathname()), '/');
-        if (!preg_match('/encryptSetting\(|encryptTotp(Seed)?\(|->seal\(|(box|envelope|secretBox)(\(\))?->encrypt\(|SettingsCrypto::encrypt\(/i', (string) file_get_contents($f->getPathname()))) continue;
-        if (in_array($rel, $seals, true) || str_starts_with($rel, 'src/Crypto/') || in_array($rel, ['src/Audit/AuditService.php', 'src/Platform/Nightly.php'], true)) continue;
-        $new[] = $rel;
+$seal = '/encryptSetting\(|encryptTotp(Seed)?\(|->seal\(|(box|envelope|secretBox|vault)(\(\))?->encrypt\(|SettingsCrypto::encrypt\(/i';
+$appDirs = ['admin', 'agent', 'api', 'client', 'cron', 'guest', 'includes', 'kiosk', 'post', 'scripts', 'setup', 'src'];
+foreach ($known as $base => $expected) {
+    $dir = $base === '.' ? $root : "$root/$base";
+    $files = $base === '.' ? glob("$root/*.php") : [];
+    foreach ($base === '.' ? array_filter($appDirs, static fn ($d) => is_dir("$root/$d")) : [''] as $sub) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(rtrim("$dir/$sub", '/'), FilesystemIterator::SKIP_DOTS)) as $f) {
+            $files[] = $f->getPathname();
+        }
+    }
+    $got = [];
+    foreach ($files as $path) {
+        $rel = substr($path, strlen($dir) + 1);
+        if (!str_ends_with($rel, '.php') || str_starts_with($rel, 'Testing/')) continue;
+        $code = '';
+        foreach (token_get_all((string) file_get_contents($path)) as $t) {   // comments and strings only talk about sealing
+            if (is_array($t) && in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE, T_INLINE_HTML], true)) continue;
+            $code .= is_array($t) ? $t[1] : $t;
+        }
+        $n = preg_match_all($seal, (string) preg_replace('/function\s+\w+\s*\(/', 'function(', $code));
+        if ($n) $got[$rel] = $n;
+    }
+    $diff = [];
+    foreach ($got + $expected as $rel => $unused) {
+        if (($got[$rel] ?? 0) !== ($expected[$rel] ?? 0)) $diff[] = "$rel: " . ($expected[$rel] ?? 0) . ' -> ' . ($got[$rel] ?? 0);
+    }
+    $ok(count($got) > 8 && $diff === [], 'every seal in ' . ($base === '.' ? 'the app' : 'RivetCore') . ' has been looked at' . ($diff ? ': ' . implode(', ', $diff) : ''));
+}
+$automation = [];
+foreach ($appDirs as $sub) {
+    foreach (is_dir("$root/$sub") ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$root/$sub", FilesystemIterator::SKIP_DOTS)) : [] as $f) {
+        if ($f->getExtension() === 'php' && preg_match('/new\s+[\\\w]*AutomationRuleStore\b/', (string) file_get_contents($f->getPathname()))) $automation[] = $f->getPathname();
     }
 }
-$ok($new === [], 'no unreviewed file seals a secret' . ($new ? ': ' . implode(', ', $new) : ''));
+$ok($automation === [], "RivetCore's AutomationRuleStore is not used (its secret_enc would need a registry entry first)");
 
 // 3. Values sealed under a context of their own open only if the registry uses the same one.
 preg_match("/RIVET_AGENT_BUILD_CONTEXT = '([^']+)'/", (string) file_get_contents("$root/includes/rmm_agent_build.php"), $m);
