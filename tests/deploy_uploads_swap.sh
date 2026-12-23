@@ -5,6 +5,7 @@
 #   RIVETIT_DISPOSABLE=1 as root (the restore drill): the real web account, with the exchange running continuously beside the scripts.
 # Run: bash tests/deploy_uploads_swap.sh
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 command -v rsync >/dev/null && command -v php >/dev/null || { echo "SKIP: needs rsync and php"; exit 77; }
 real=0
