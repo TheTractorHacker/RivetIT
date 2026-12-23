@@ -1653,6 +1653,8 @@ read_manifest_dir() {
         echo ($data["backup_timestamp"] ?? "") . "\n";
         echo ($data["settings_enc_key_fingerprint"] ?? "") . "\n";
     ' -- "${manifest_file}")"; then
+        # The encryption carries no check value: about one wrong passphrase in 256 "decrypts" to garbage without openssl noticing.
+        [[ "${manifest_file}" == "${plain}" ]] || die "Failed to decrypt ${enc} with --passphrase-file. Wrong passphrase, or the file is corrupt."
         warn "Found ${manifest_file##*/} but failed to parse it as JSON; proceeding as if it were absent (secrets will need to be re-entered manually — see the warning above)."
         return 0
     fi
