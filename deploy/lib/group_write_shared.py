@@ -11,7 +11,7 @@ allowed = {owner, "root"}
 
 def configured(names):
     """A PHP-FPM pool or systemd service that runs another account with one of these groups."""
-    for conf in glob.glob("/etc/php/*/fpm/pool.d/*.conf"):
+    for conf in glob.glob("/etc/php/*/fpm/pool.d/*.conf") + glob.glob("/opt/*/etc/php-fpm.d/*.conf"):
         user = group = ""
         for line in open(conf, errors="replace").read().splitlines() + ["[end]"]:
             if line.startswith("["):
@@ -63,7 +63,7 @@ def others(gid):
     for g in entries:
         members |= set(g.gr_mem)
     members |= {u.pw_name for u in pwd.getpwall() if u.pw_gid == gid}
-    return bool(members - allowed) or running(gid) or configured(names)
+    return bool(members - allowed) or running(gid) or configured(names | {str(gid)})
 
 
 def acl(path):

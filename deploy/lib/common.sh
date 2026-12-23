@@ -276,7 +276,7 @@ _preflight_start_temp_instance() {
         svc_user="${_PREFLIGHT_SVC_USER}"
         svc_uid="$(id -u "${svc_user}")"; svc_gid="$(id -g "${svc_user}")"
         command_exists setpriv || { _PREFLIGHT_TEMP_ERR="setpriv (util-linux) is needed to run the temporary server without root"; return 1; }
-        priv=(setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
+        priv=(rivetit_unlocked setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
         chown root:root "${d}"; chmod 711 "${d}"
         install -d -o "${svc_uid}" -g "${svc_gid}" -m 700 "${d}/data" "${d}/tmp" "${d}/run"
     else

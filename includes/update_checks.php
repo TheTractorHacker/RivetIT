@@ -285,7 +285,7 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
     }
     $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, take the commit id of this release from the release page on GitHub (not from this server) and run:';
     if (is_readable("$copy/lib/common.sh")) {
-        $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
+        $old = array_filter(glob("$dir/deploy/{*.sh,*.py,lib/*.sh,lib/*.php,lib/*.py}", GLOB_BRACE) ?: [],
             static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
         if (!$old) {
             return $rmm;
