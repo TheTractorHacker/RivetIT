@@ -148,7 +148,7 @@ server {
 
     # BEGIN RIVETIT ROUTES (managed by deploy/apply-web-routes.sh; see docs/WEB_ROUTES.md)
     # Every location (PHP, API, MCP, OAuth, denials, caching ...) lives in ONE shared file so a new feature's route reaches
-    # existing servers with one command: sudo deploy/apply-web-routes.sh --domain ${DOMAIN}
+    # existing servers with one command: sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain ${DOMAIN}
     # Per-site values the shared file reads: this site's PHP-FPM socket and the HSTS value ("" = send none).
     set $rivetit_php unix:${PHP_SOCK};
     # BEGIN DIRECT-TLS ONLY

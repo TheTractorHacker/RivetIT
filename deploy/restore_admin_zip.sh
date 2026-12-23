@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT — restore an admin-panel backup zip (admin/post/backup.php).
 #
@@ -137,6 +157,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 # shellcheck source=./lib/restore_guard.sh
 source "${SCRIPT_DIR}/lib/restore_guard.sh"
 
@@ -183,7 +204,7 @@ print_help() {
 RivetIT — restore an admin-panel backup zip (admin/post/backup.php)
 
 Usage:
-  sudo deploy/restore_admin_zip.sh --app-dir=<path> --backup=<path> \
+  sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=<path> --backup=<path> \
       --confirm-restore [options]
 
 Required:
@@ -603,6 +624,7 @@ restore_defaults_file() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 }
 
@@ -742,6 +764,7 @@ main() {
     # the passphrase-opened manifest, then this target's own).
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
     # Every check comes before the first change.
+    [[ ! -f "${EXTRACT_DIR}/rmm-postgres.dump" ]] || rivetit_require_postgres_restore
     rivetit_work_dir
     rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${RIVETIT_WORK_DIR}"
     prepare_uploads
@@ -753,7 +776,7 @@ main() {
     restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
     restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
-    restore_uploads
+    # the keys first: a copy of the uploads that fails must not leave the database without them
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then
         install_key_file "${KEY_FILE_RESTORE}" "${KEY_FILE_DEST}"
@@ -761,11 +784,16 @@ main() {
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
 
+    [[ ! -f "${EXTRACT_DIR}/rmm-postgres.dump" ]] || rivetit_restore_postgres "${EXTRACT_DIR}/rmm-postgres.dump"
+
     if [[ "${ADMIN_AUTH_VERIFIED}" -eq 1 ]]; then
         recover_master_key_via_admin
     fi
+    # last: the database, the keys and everything else are in place whatever happens to the files
+    restore_uploads
 
     rivetit_report_skipped_uploads
+    rivetit_report_kept_htaccess "${APP_DIR}"
     [[ -z "${OBJECT_PROBLEMS}" ]] \
         || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 

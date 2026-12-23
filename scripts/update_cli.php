@@ -20,6 +20,9 @@ if ($currentUser !== $fileOwner) {
     exit(1);
 }
 
+// What git and composer write from here must not be group-writable: on Ubuntu `sudo -u www-data` gives umask 002.
+umask(0022);
+
 // IT-DS-twin-R12: this runs as the checkout's owner, possibly a more privileged user than the web user that can write .git/config and
 // .git/hooks. Every git process started from here (and by composer) gets hooks, fsmonitor and the ext:: transport switched off through the
 // environment, which outranks the repository's own config.
@@ -192,10 +195,8 @@ if (isset($options['update_db'])) {
 
     // An installation set up before databases were marked as its own gets the mark now, so a restore over it asks nothing. Only after an
     // update that really finished.
-    if ($core_migrations['ok'] && $new_db_version === $latest_db_version) {
-        require_once __DIR__ . '/../deploy/lib/restore_guard.php';
-        rivetDatabaseAdopt($mysqli, (string) ($installation_id ?? ''));
-    }
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    rivetDatabaseAdoptAfterUpdate($mysqli, (string) ($installation_id ?? ''), $core_migrations['ok'], (string) $new_db_version, $latest_db_version);
 
     if ($old_db_version !== $latest_db_version) {
         echo "Database updated from version $old_db_version to $new_db_version.\n";

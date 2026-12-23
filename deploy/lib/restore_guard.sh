@@ -8,10 +8,10 @@ restore_database_mark() {
 
 _RESTORE_GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# restore_unknown_tables DEFAULTS_FILE DB APP_DIR: the tables in DB that the application in APP_DIR does not create, one per line.
+# restore_unknown_tables DEFAULTS_FILE DB APP_DIR: the tables, views, routines and events in DB that the application in APP_DIR does not create, one per line.
 restore_unknown_tables() {
     local tables
-    tables="$(mysql --defaults-file="$1" -N -B -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$2' AND table_type <> 'VIEW' ORDER BY table_name")" || return 1
+    tables="$(mysql --defaults-file="$1" -N -B -e "SELECT table_name AS n FROM information_schema.tables WHERE table_schema = '$2' UNION SELECT routine_name FROM information_schema.routines WHERE routine_schema = '$2' UNION SELECT event_name FROM information_schema.events WHERE event_schema = '$2' ORDER BY n")" || return 1
     php "${_RESTORE_GUARD_DIR}/restore_guard.php" unknown "$3" <<< "${tables}"
 }
 
@@ -39,7 +39,7 @@ restore_require_own_database() {
     [[ "${objects}" != "0" ]] || return 0
     unknown="$(restore_unknown_tables "${defaults}" "${db}" "${app}")" || die "Cannot check the tables of database '${db}'. Nothing was changed."
     if [[ -n "${unknown}" ]]; then
-        others=" It holds $(wc -l <<< "${unknown}") table(s) that are not this application's, such as: $(head -n 3 <<< "${unknown}" | paste -sd ' ')."
+        others=" It holds $(wc -l <<< "${unknown}") table(s), view(s) or routine(s) that are not this application's, such as: $(head -n 3 <<< "${unknown}" | paste -sd ' ')."
     fi
     comment="$(mysql --defaults-file="${defaults}" -N -B -e "SELECT schema_comment FROM information_schema.schemata WHERE schema_name = '${db}'" 2>/dev/null || true)"
     [[ -z "${others}" && -n "${id}" && "${comment}" == "$(restore_database_mark "${id}" "${db}")" ]] && return 0

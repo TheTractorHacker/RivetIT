@@ -71,9 +71,12 @@ backup_postgres_dump() {
     # Everything in env_lines came from app code running as the web user: common.sh's rivetit_pg_with_env treats it as VALUES only (strict
     # allow-list, root creates the pgpass file itself) and the dump script is the root-owned copy, never the one under vendor/ (IT-DS-28).
     local pgscript
-    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || return 2
+    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || {
+        error "No backup was made by this script (deploy/backup.sh: root timers and the pre-update backup of update.sh; backups made by the app are not affected): the RMM data store is PostgreSQL and the root-owned script for it is not installed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>"
+        return 2
+    }
     info "Dumping the RMM PostgreSQL store..."
-    rivetit_pg_with_env "${env_lines}" "${pgscript}" > "${out}"
+    rivetit_pg_with_env "${env_lines}" bash "${pgscript}" > "${out}"
     local rc=$?
     if [[ ${rc} -ne 0 || ! -s "${out}" ]]; then
         error "rmm-postgres-backup.sh failed (exit ${rc}). No usable backup was produced this run; nothing sensitive was left on disk."
@@ -116,6 +119,7 @@ backup_report_status() {
     local withfile=0
     [[ "${ok}" == "1" ]] && withfile=1
     if [[ "${ok}" == "1" && -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then ok=0; err="${BACKUP_DUMP_CHECK_ERROR}"; fi
+    if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then ok=0; err="${err:+${err} }${BACKUP_UPLOADS_ERROR}"; fi
     local -a args=(--app-dir="${APP_DIR}" --ok="${ok}" --started="${BACKUP_STARTED_TS}")
     if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
         size="$(stat -c '%s' "${BACKUP_RESULT_FILE}")"
@@ -174,8 +178,12 @@ backup_post_steps() {
             if BACKUP_OFFSITE_RESULT="$(offsite_push "${encrypted}" "${encrypted}.sha256")"; then
                 success "Off-site: ${BACKUP_OFFSITE_RESULT}"
                 local days="${OFFSITE_RETENTION_OVERRIDE:-${OFFSITE_RETENTION_DAYS:-${RETENTION_DAYS}}}" removed
-                removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
-                info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then
+                    warn "Off-site retention skipped: this backup has no uploads/, so older copies are kept."
+                else
+                    removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
+                    info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                fi
             else
                 error "Off-site copy FAILED: ${BACKUP_OFFSITE_RESULT}. The local archive is intact."
                 rc=3
@@ -198,6 +206,34 @@ backup_post_steps() {
         # let a refused dump through just because another problem happened too
         if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
     fi
+    # 7: only the files are missing. Any other verdict comes first, so update.sh never goes on past one of those because of this.
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" && "${rc}" -eq 0 ]]; then rc=7; fi
     backup_report_status 1
     return "${rc}"
+}
+
+# backup_bundle ARCHIVE APP_DIR TAR_ARGS...: the archive of TAR_ARGS plus APP_DIR/uploads. A linked uploads/ is never followed and the link
+# itself is left out (a restore refuses an archive that holds one), so the database stays restorable; BACKUP_UPLOADS_ERROR then says why the
+# run is reported as failed.
+BACKUP_UPLOADS_ERROR=""
+backup_bundle() {
+    local archive="$1" app="$2" why=""; shift 2
+    local -a uploads=()
+    if [[ -L "${app}/uploads" ]]; then
+        why="it is a link"
+    elif [[ -d "${app}/uploads" ]]; then
+        uploads=(-C "${app}" uploads)
+    else
+        warn "${app}/uploads does not exist; backing up the database only. (Every RivetIT install creates this directory — check --app-dir is correct.)"
+    fi
+    tar -czf "${archive}" "$@" "${uploads[@]}" || die "tar failed while bundling the backup archive. No encrypted backup was produced this run."
+    # the folder can be replaced by a link between the look and tar (which stores, and never follows, a link): make the archive again without it
+    if [[ ${#uploads[@]} -gt 0 ]] && tar -tvzf "${archive}" | grep -E '^l.* uploads -> ' >/dev/null; then
+        why="it was replaced by a link while the backup ran"
+        tar -czf "${archive}" "$@" || die "tar failed while bundling the backup archive. No encrypted backup was produced this run."
+    fi
+    if [[ -n "${why}" ]]; then
+        BACKUP_UPLOADS_ERROR="The files in uploads/ are NOT in this backup (${why}); the database is. To keep uploads on another disk, use a bind mount instead of a link (deploy/README.md, \"Uploads on another disk\")."
+        error "${BACKUP_UPLOADS_ERROR}"
+    fi
 }

@@ -105,5 +105,26 @@ file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => 
 $sh($d, 'read_manifest_dir ' . escapeshellarg($d) . '; apply_settings_enc_key ' . escapeshellarg($cfg) . ' "$MANIFEST_SETTINGS_ENC_KEY"');
 $ok(str_contains((string) file_get_contents($cfg), $origKey), 'IT-DS-64 shell: a key in a plaintext manifest is ignored');
 
+// A wrong passphrase must be reported as wrong every time. The manifest is AES-CBC without a check value, so about one wrong passphrase
+// in 256 decrypts to bytes with valid padding and openssl reports success. Find such a passphrase, then use it on both restore paths.
+$d = $mkDir('w1'); $cfg = $mkConfig($d);
+$encrypt($d, ['schema_version' => 2, 'settings_enc_key' => $goodKey], 'the right passphrase');
+$enc = "$d/backup-manifest.json.enc";
+$lucky = null;
+for ($i = 0; $i < 6000 && $lucky === null; $i++) {
+    file_put_contents("$base/wrong", "wrong passphrase $i");
+    exec(sprintf('openssl enc -d -aes-256-cbc -pbkdf2 -salt -in %s -out %s -pass file:%s 2>/dev/null', escapeshellarg($enc), escapeshellarg("$base/garbage"), escapeshellarg("$base/wrong")), $o, $rc);
+    if ($rc === 0) { $lucky = "wrong passphrase $i"; }
+}
+$ok($lucky !== null, 'found a wrong passphrase that openssl accepts (after ' . $i . ' tries)');
+file_put_contents("$base/wrong", (string) $lucky);
+$r = applyManifestSettingsEncKey($d, $lucky, $cfg);
+$ok($r['status'] === 'decrypt_failed', 'web: reported as a wrong passphrase (status ' . $r['status'] . ')');
+$r = applyManifestSettingsEncKey($d, $lucky, $cfg, str_repeat('b', 64));
+$ok($r['status'] === 'decrypt_failed' && str_contains((string) file_get_contents($cfg), $origKey), 'web: a typed key is not written unchecked (status ' . $r['status'] . ')');
+$ok(!setupManifestOpens($enc, (string) $lucky), 'web: the check before anything changes refuses it');
+$out = $sh($d, 'read_manifest_dir ' . escapeshellarg($d) . ' ' . escapeshellarg("$base/wrong") . '; echo CARRIED-ON');
+$ok(!str_contains($out, 'CARRIED-ON') && str_contains($out, 'Wrong passphrase'), 'shell: the restore stops and says wrong passphrase');
+
 echo $fails === 0 ? "\nALL PASSED\n" : "\n$fails FAILED\n";
 exit($fails === 0 ? 0 : 1);

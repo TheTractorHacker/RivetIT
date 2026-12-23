@@ -37,8 +37,12 @@ function rivetUploadHtaccessGuards(): array
 /** Extensions a web server may execute or parse. Looked for in EVERY dot-separated part of a name: "x.php.jpg" runs under some handler setups. */
 const RIVET_UPLOAD_WEB_EXTENSIONS = '/^(php\d?|phtml|phtm|pht|phps|phar|shtml|shtm|stm|ctp|cgi|pl|asp|aspx|jsp)$/';
 
-/** Why a file of this name is not put into uploads/, or null. The app stores uploads under random names with an allow-listed extension. */
-function rivetUploadSkipReason(string $name): ?string
+/**
+ * Why a file of this name is not put into uploads/, or null. The app stores uploads under random names with an allow-listed extension.
+ * $browser (the setup wizard) also holds back scripts a web server could be set to run, and pages a browser would run that the app does not
+ * accept as uploads.
+ */
+function rivetUploadSkipReason(string $name, bool $browser = false): ?string
 {
     $base = rtrim(strtolower(basename($name)), ". \t");   // trailing dots and spaces are dropped by some file systems and servers
     if (str_starts_with($base, '.ht') || in_array($base, ['.user.ini', '.env', 'web.config', 'apache.conf', 'apache2.conf', 'nginx.conf', 'index.php'], true)) {
@@ -46,8 +50,11 @@ function rivetUploadSkipReason(string $name): ?string
     }
     $extensions = array_map('trim', explode('.', $base));
     array_shift($extensions);
-    if (preg_grep(RIVET_UPLOAD_WEB_EXTENSIONS, $extensions)) {
+    if (preg_grep(RIVET_UPLOAD_WEB_EXTENSIONS, $extensions) || ($browser && preg_grep('/^(py|sh)$/', $extensions))) {
         return 'file type that can run';
+    }
+    if ($browser && $extensions && preg_match('/^(x?html?|mjs|js)$/', end($extensions))) {
+        return 'web page the application does not accept';
     }
 
     return null;
@@ -65,12 +72,21 @@ function rivetUploadPrintable(string $name): string
  *
  * @return array{skipped: array<string,string>, guards: array<string,string>} files left out (path => reason); known guard files (path => content)
  */
-function rivetUploadSanitize(string $dir, string $quarantine): array
+function rivetUploadSanitize(string $dir, string $quarantine, bool $browser = false): array
 {
     $result = ['skipped' => [], 'guards' => []];
     $htaccess = rivetUploadHtaccessGuards();
     $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-    foreach (iterator_to_array($walk) as $item) {
+    $items = iterator_to_array($walk);
+    // A folder cannot carry the name of a file the server keeps in upload folders: the restore could not be finished.
+    foreach ($items as $item) {
+        $folder = rtrim(strtolower($item->getFilename()), ". \t");
+        if (!$item->isLink() && $item->isDir() && in_array($folder, ['.htaccess', '.user.ini', 'index.php'], true)) {
+            throw new RuntimeException('a folder in the backup\'s uploads is named like a file the server keeps: '
+                . rivetUploadPrintable(substr($item->getPathname(), strlen(rtrim($dir, '/')) + 1)));
+        }
+    }
+    foreach ($items as $item) {
         $path = $item->getPathname();
         $name = substr($path, strlen(rtrim($dir, '/')) + 1);
         if (!$item->isLink() && $item->isDir()) {
@@ -90,7 +106,7 @@ function rivetUploadSanitize(string $dir, string $quarantine): array
                 unlink($path);
                 continue;
             }
-            $reason = rivetUploadSkipReason($name);
+            $reason = rivetUploadSkipReason($name, $browser);
         }
         if ($reason !== null) {
             if (!$item->isLink() && $item->isFile()) {
@@ -115,7 +131,7 @@ function rivetUploadSanitize(string $dir, string $quarantine): array
 /**
  * Writes the guard files: those the backup held in a known form; then uploads/.htaccess, the deny-all .htaccess of the private folders, and
  * an empty index.php (what deploy/install.sh makes) in uploads/, in every upload folder, existing or not, and in every other folder found there. A file or link already at such a
- * path is replaced.
+ * path is replaced, except a guard that is already there (the files of a git checkout stay as they are).
  */
 function rivetUploadWriteGuards(string $uploadDir, array $guards): void
 {
@@ -138,6 +154,12 @@ function rivetUploadWriteGuards(string $uploadDir, array $guards): void
         $target = "$uploadDir/$name";
         if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0750, true)) {
             throw new RuntimeException("cannot create the folder of $name");
+        }
+        if (is_file($target) && !is_link($target)) {
+            $there = (string) file_get_contents($target);
+            if ($there === $content || (basename($name) === 'index.php' && in_array($there, RIVET_UPLOAD_INDEX_GUARDS, true))) {
+                continue;
+            }
         }
         if (is_link($target) || is_file($target)) {
             unlink($target);

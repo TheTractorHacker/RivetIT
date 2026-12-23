@@ -127,6 +127,16 @@ echo "-- backups made outside the application\n";
 RecoverySettings::set($mysqli, 'external_backups', '1'); $reset(); $age('backup.never', 30);
 BackupStatus::watchStale($mysqli, $dir, true);
 $ok($GLOBALS['notes'] === [] && !OffsiteStatus::localOnly($mysqli), 'the setting silences the alert and the notice');
+require_once dirname(__DIR__) . '/src/Ops/ServerStatus.php';
+$line = static function () use ($mysqli): array {
+    $m = new ReflectionMethod(\ITFlow\Ops\ServerStatus::class, 'offsiteCheck');
+
+    return $m->invoke(new \ITFlow\Ops\ServerStatus($mysqli, sys_get_temp_dir()));
+};
+$ok($line()['status'] === 'ok', 'server status: marked as backed up elsewhere is fine');
+RecoverySettings::set($mysqli, 'external_backups', '0');
+$ok($line()['status'] === (OffsiteStatus::hasRecentCopy($mysqli) ? 'ok' : 'warn'), 'server status: says when the only copy is on this server');
+RecoverySettings::set($mysqli, 'external_backups', '1');
 RecoverySettings::set($mysqli, 'external_backups', '0');
 $run('j.zip'); $reset();
 BackupStatus::watchStale($mysqli, $dir, true);

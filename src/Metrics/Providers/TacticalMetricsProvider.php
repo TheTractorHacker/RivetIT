@@ -63,13 +63,6 @@ final class TacticalMetricsProvider implements MetricsProviderInterface
     public const MAX_HISTORY_DAYS = 30;
 
     /**
-     * Hard ceiling on points kept from a single check in one cycle. A cold start
-     * on a 60-second check yields ~1440 points/day; this bounds a pathological
-     * response without truncating any realistic backfill.
-     */
-    public const MAX_POINTS_PER_CHECK = 5000;
-
-    /**
      * Tactical check_type => registry metric key.
      *
      * These three are the entire genuine time series available. Nothing else in
@@ -156,22 +149,14 @@ final class TacticalMetricsProvider implements MetricsProviderInterface
     {
         return new ProviderCapabilities(
             [
-                'cpu.utilization',
-                'memory.utilization',
-                'disk.utilization',
                 'system.uptime_seconds',
                 'system.pending_reboot',
             ],
-            [
-                'cpu.utilization',
-                'memory.utilization',
-                'disk.utilization',
-            ],
-            null, // resolution equals each check's own run_interval; it is per-check, not per-provider
-            'CPU, memory and disk history come from Tactical check history and exist only for '
-            . 'agents that have a cpuload, memory or diskspace check configured. Uptime and '
-            . 'pending reboot come from the WMI-backed agent record, which Tactical refreshes '
-            . 'roughly every 50-67 minutes, and are stamped with the vendor observation time.'
+            [],
+            null,
+            'For devices managed by Tactical RMM only uptime and pending restart are recorded. CPU, memory and disk history comes from '
+            . 'devices running the built-in agent. Tactical refreshes the values roughly every 50-67 minutes; they are stamped with its '
+            . 'observation time.'
         );
     }
 
@@ -259,10 +244,7 @@ final class TacticalMetricsProvider implements MetricsProviderInterface
         // the integration notes for the exact signature expected:
         //   getCheckHistory(int $check_id, int $days = 1): array
         if (!method_exists($this->client, 'getCheckHistory')) {
-            $this->addError(
-                'TacticalRmmClient::getCheckHistory() is unavailable; skipping CPU, memory and disk history'
-            );
-            return [];
+            return [];   // not built (see declaredCapabilities()); nothing to report on every run
         }
 
         $out = [];
@@ -277,11 +259,6 @@ final class TacticalMetricsProvider implements MetricsProviderInterface
             }
 
             $points = $this->normalisePoints($raw, $since);
-            if (count($points) > self::MAX_POINTS_PER_CHECK) {
-                // Keep the newest; older points are already past their usefulness
-                // and will be re-fetched on a later cycle if the cursor lags.
-                $points = array_slice($points, -self::MAX_POINTS_PER_CHECK);
-            }
 
             foreach ($points as $p) {
                 $value = $this->adjustValue($check['metric_key'], $p['value']);

@@ -1,0 +1,34 @@
+# Fails when a locked PHP package has a published security advisory. Runs on every push and pull request, and daily because advisories
+# appear without any change here (GitHub runs schedules from the default branch only, so that run checks both release branches).
+name: Composer audit
+
+on:
+  push:
+    branches: [beta, production]
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(github.event_name == 'schedule' && '["beta","production"]' || '[""]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+      - run: composer audit --locked --no-interaction
+      - run: composer audit --locked --no-interaction --working-dir=plugins

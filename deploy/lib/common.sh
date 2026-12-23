@@ -81,6 +81,19 @@ die() {
 # (Only the MariaDB client is exercised by the tests; the MySQL flag set follows its documentation.)
 MYSQL_SANDBOX_ARGS=()
 RIVETIT_PINNED_SQL_MODE='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
+# rivetit_server_options: the socket and CA settings of the server's global option files, for the client option files the deploy tools write
+# (those are given with --defaults-file, which reads nothing else). No personal option file is read.
+rivetit_server_options() {
+    local word
+    for word in $(HOME=/nonexistent MYSQL_TEST_LOGIN_FILE=/dev/null mysql --print-defaults 2>/dev/null); do
+        case "${word}" in
+            --socket=?*) printf 'socket=%s\n' "${word#*=}" ;;
+            --ssl-ca=?*) printf 'ssl-ca=%s\n' "${word#*=}" ;;
+            --ssl_ca=?*) printf 'ssl-ca=%s\n' "${word#*=}" ;;
+        esac
+    done
+}
+
 # The restore tools give the target account to the client with --defaults-file (not --defaults-extra-file): with the latter a ~/.my.cnf of the
 # invoking user overrides the account, and another account would be checked and used.
 mysql_require_sandbox() {
@@ -263,7 +276,7 @@ _preflight_start_temp_instance() {
         svc_user="${_PREFLIGHT_SVC_USER}"
         svc_uid="$(id -u "${svc_user}")"; svc_gid="$(id -g "${svc_user}")"
         command_exists setpriv || { _PREFLIGHT_TEMP_ERR="setpriv (util-linux) is needed to run the temporary server without root"; return 1; }
-        priv=(setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
+        priv=(rivetit_unlocked setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
         chown root:root "${d}"; chmod 711 "${d}"
         install -d -o "${svc_uid}" -g "${svc_gid}" -m 700 "${d}/data" "${d}/tmp" "${d}/run"
     else
@@ -727,7 +740,7 @@ sql_dump_preflight() {
     fi
 
     _PREFLIGHT_PKT="$(_restore_target_packet "${defaults_file}")"   # IT-RT8: the test import has the target's packet limit
-    local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-extra-file"
+    local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-file"
     if [[ -z "${scratch_defaults}" ]]; then
         if [[ "${RESTORE_SKIP_TEST_IMPORT:-0}" == "1" || "${RIVETIT_RESTORE_SKIP_TEST_IMPORT:-0}" == "1" ]]; then
             warn "The test import was skipped on request (--skip-test-import): the dump was only checked by the statement allowlist; the real import is sandboxed (--sandbox --binary-mode --local-infile=0)."
@@ -865,7 +878,7 @@ announce() {
 # service state should call this before doing anything else.
 require_root() {
     if ! _rivetit_is_root; then
-        die "This script must be run as root. Re-run with: sudo $0 $*"
+        die "This script must be run as root. Re-run with: sudo /usr/local/lib/rivetit/deploy/$(basename -- "$0") $*"
     fi
     require_trusted_tooling "${BASH_SOURCE[1]:-}" "$@"
 }
@@ -967,7 +980,7 @@ rivetit_bootstrap_root() {
     # the web user(s): the account this script configures and, by default, www-data
     for w in "${web_user}" www-data; do [[ -n "${w}" ]] && id -u -- "${w}" >/dev/null 2>&1 && webuids+=("$(id -u -- "${w}")"); done
     if ! why="$(rivetit_bootstrap_clone_reason "${src}" "${webuids[@]:-}")"; then
-        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it with: sudo deploy/install-trusted-tooling.sh --web-user=www-data after reviewing the tree)."
+        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it from a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root): deploy/install-trusted-tooling.sh --web-user=www-data)."
         rivetit_report_refusal "${caller}" "${msg}" "$@"
         die "${msg}"
     fi
@@ -1004,10 +1017,18 @@ rivetit_extract_deploy_from_commit() {
     [[ -d "${objdir}" && ! -L "${repo}/.git" && ! -L "${objdir}" ]] || { error "${repo}/.git/objects is not a plain directory."; return 1; }
     if [[ -e "${objdir}/info/alternates" || -L "${objdir}/info/alternates" ]]; then error "${objdir}/info/alternates exists; refusing a repository that borrows objects from elsewhere."; return 1; fi
     tmp="$(mktemp -d)" || return 1; chmod 700 "${tmp}"
+    # On a standard install .git belongs to the web user, and git will not read another account's repository as root ("dubious ownership";
+    # safe.directory does not help here). The sending side then runs as that account; what arrives is verified against the commit id.
+    local owner; local -a upload=()
+    owner="$(stat -c %U -- "${repo}/.git")"
+    if [[ "${EUID}" -eq 0 && "${owner}" != "root" ]]; then
+        [[ "${owner}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { error "${repo}/.git belongs to an account with an unusable name ('${owner}')."; rm -rf "${tmp}"; return 1; }
+        upload=("--upload-pack=runuser -u ${owner} -- git-upload-pack")
+    fi
     local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
     if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
-    if ! "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
-            fetch -q --no-tags --no-recurse-submodules "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
+    if ! rivetit_unlocked "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
+            fetch -q --no-tags --no-recurse-submodules "${upload[@]}" "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
         rm -rf "${tmp}"; error "Commit ${sha} could not be fetched with verification from ${repo} (missing, or an object does not match its name)."; return 1
     fi
     if ! "${G[@]}" fsck --strict --connectivity-only "${sha}" >"${tmp}/fsck.log" 2>&1; then
@@ -1016,7 +1037,11 @@ rivetit_extract_deploy_from_commit() {
     resolved="$("${G[@]}" rev-parse --verify --quiet "${sha}^{commit}" 2>/dev/null || true)"
     if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} did not verify (git resolved '${resolved}')."; return 1; fi
     "${G[@]}" log -1 --format='Trusting commit %H%n  author: %an  date: %ad%n  subject: %s' "${sha}" 2>/dev/null || true
-    if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
+    # composer.lock of the named commit (not the web folder's): it says which RivetCore commit belongs to this release
+    install -d -m 0700 "${out}"
+    "${G[@]}" show "${sha}:composer.lock" > "${out}/composer.lock" 2>/dev/null || rm -f "${out}/composer.lock"
+    local -a extra=(); local x; for x in "${RIVETIT_TOOL_SOURCES[@]}"; do ! "${G[@]}" cat-file -e "${sha}:${x}" 2>/dev/null || extra+=("${x}"); done
+    if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy ${extra[@]+"${extra[@]}"} 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
     names="$(tar -tf "${tmp}/deploy.tar" 2>/dev/null)" || { rm -rf "${tmp}"; error "The archive could not be listed."; return 1; }
     local longnames; longnames="$(tar -tvf "${tmp}/deploy.tar" 2>/dev/null)" || true   # captured, not piped into grep -q: SIGPIPE would trip pipefail
     if grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "${names}" || grep -Eq '^[lhcbps]' <<< "${longnames}"; then
@@ -1027,6 +1052,19 @@ rivetit_extract_deploy_from_commit() {
     rm -rf "${tmp}"
     [[ -f "${out}/deploy/install-trusted-tooling.sh" && -f "${out}/deploy/lib/common.sh" ]] || { error "Commit ${sha} has no deploy/install-trusted-tooling.sh and deploy/lib/common.sh."; return 1; }
     return 0
+}
+
+# rivetit_tools_lock: held (shared) by everything that uses the root-owned tools, so that auto-refresh-tooling.sh, which takes it exclusively,
+# never swaps them in the middle of a backup or restore. Nothing to lock on a server without the installed tools.
+rivetit_tools_lock() {
+    local d="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && d="${RIVETIT_TRUSTED_DIR}"
+    # root-only (0600): anyone who could open it could hold it and stop every backup. Every real caller is root.
+    [[ -f "${d}/tools.lock" && ! -L "${d}/tools.lock" && -r "${d}/tools.lock" ]] || return 0
+    exec {RIVETIT_TOOLS_LOCK_FD}<"${d}/tools.lock" || return 0
+    flock -s -w 900 "${RIVETIT_TOOLS_LOCK_FD}" || die "The root-owned tools are being refreshed; try again in a minute."
+    # update_cli.php and composer run through sudo: they must not inherit the lock either
+    sudo() { rivetit_unlocked command sudo "$@"; }
 }
 
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
@@ -1071,7 +1109,7 @@ require_trusted_tooling() {
                 warn "Running although the tooling is not root-protected (${why}); RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set."
                 return 0
             fi
-            local msg="Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
+            local msg="Refusing to run as root from a tree the web user can modify (${why}). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --repoint-units, then systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
             if [[ "${RIVETIT_TOOLING_BOOTSTRAP:-}" == "1" ]]; then
                 warn "${msg} (continuing: this script installs the root-owned copy.)"
                 rivetit_report_refusal "${caller}" "WARNING ${msg}" "$@"
@@ -1239,7 +1277,7 @@ rivetit_web_user() {
         u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
         [[ -n "${u}" ]] && break
     done
-    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
     [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
     id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
     [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
@@ -1281,7 +1319,7 @@ as_app_user() {
         fi
         rm -f "${errf}"
         command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
-        runuser -u "${owner}" -- "$@"
+        rivetit_unlocked runuser -u "${owner}" -- "$@"
         return
     fi
     "$@"
@@ -1308,14 +1346,14 @@ rivetit_rmm_script() {
             if [[ "${have}" == "${want}" ]]; then printf '%s' "${dir}/${name}"; return 0; fi
             why="sha256 ${have:-unreadable} does not match the pinned ${want}"
             rivetit_report_refusal "${0:-unknown}" "Refusing to run ${name} as root: ${why}"
-            die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall with sudo deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
+            die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall from a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root): deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
         fi
     fi
-    if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -x "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
+    if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -f "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
         warn "No root-owned copy of ${name} (${why}); using the application's copy because RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set." >&2
         printf '%s' "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}"; return 0
     fi
-    die "Refusing to run ${name} as root from the application tree (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units (it installs a root-owned copy in ${dir})."
+    die "Refusing to run ${name} as root from the application tree (${why}). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --repoint-units (it installs a root-owned copy in ${dir})."
 }
 
 # rivetit_pg_with_env ENV_LINES CMD...: runs CMD with the RMM PostgreSQL connection that pg_dump_env.php (run as the web user) described.
@@ -1615,6 +1653,8 @@ read_manifest_dir() {
         echo ($data["backup_timestamp"] ?? "") . "\n";
         echo ($data["settings_enc_key_fingerprint"] ?? "") . "\n";
     ' -- "${manifest_file}")"; then
+        # The encryption carries no check value: about one wrong passphrase in 256 "decrypts" to garbage without openssl noticing.
+        [[ "${manifest_file}" == "${plain}" ]] || die "Failed to decrypt ${enc} with --passphrase-file. Wrong passphrase, or the file is corrupt."
         warn "Found ${manifest_file##*/} but failed to parse it as JSON; proceeding as if it were absent (secrets will need to be re-entered manually — see the warning above)."
         return 0
     fi
@@ -1845,42 +1885,81 @@ load_settings_key_file() {
     success "Settings-encryption key read from ${path}$( [[ -n "${want_fp}" ]] && printf ' (fingerprint matches the backup)' ) - will apply it to config.php after import."
 }
 
-# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents as root WITHOUT following anything the web
-# user controls. The web user owns APP_DIR, so it can swap uploads/ for a symlink (ln -s /etc/profile.d uploads) at any time; `rsync --delete src/
-# APP_DIR/uploads/` would then delete into and write through it as root. Here: (1) APP_DIR/uploads must not be a symlink and must be a directory
-# owned by the web user or root (created by root when missing); (2) the directory is OPENED, the opened inode is compared with the one that was
-# checked, and rsync/chown/chmod then work through /proc/self/fd/N, so a swap after the check changes nothing; (3) rsync gets -rlptD --safe-links
-# --no-owner --no-group (symlinks it copies are never ones pointing outside the tree), chown -R/find -H never traverse a link inside it.
-# The web user comes from rivetit_web_user when this shell is root; chown is skipped for a non-root caller (tests).
+# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents (SRC_DIR is moved, not copied).
+# APP_DIR belongs to the web user, so anything under uploads/ can change while the restore runs: root does no work there. The copy, and every
+# look into the folder afterwards, run AS the web user, which can then reach nothing it could not reach on its own. A linked uploads/ is not
+# used at all (rivetit_uploads_link_problem): use a bind mount for another disk.
+rivetit_sync_uploads_user() {   # APP_DIR: the account uploads/ belongs to
+    if _rivetit_is_root; then rivetit_web_user "$1"; else id -un; fi
+}
+
+# rivetit_uploads_link_problem APP_DIR: why uploads/ cannot be used because it is a link; prints nothing otherwise. The link is never resolved.
+rivetit_uploads_link_problem() {
+    [[ -L "$1/uploads" ]] || return 0
+    echo "$1/uploads is a link. The restore and backup scripts do not work through a link: to keep uploads on another disk, mount it there with a bind mount instead (deploy/README.md, \"Uploads on another disk\")"
+}
+
+# rivetit_uploads_owner_problem APP_DIR: why the old content of uploads/ could not be replaced; prints nothing when it can. A file of another
+# account does not matter (it is removed from a folder of the web user's and written again); a FOLDER of another account does, and so does
+# anything marked immutable or append-only. Looked at as the web user, before anything changes.
+rivetit_uploads_owner_problem() {
+    local up="$1/uploads" user other way
+    [[ -d "${up}" && ! -L "${up}" ]] || return 0
+    user="$(rivetit_sync_uploads_user "$1")" || exit 1
+    way='rename the uploads folder and create a new one (deploy/README.md, "When uploads cannot be replaced")'
+    other="$(as_app_user "$1" find -P "${up}" -type d '!' -user "${user}" -print -quit 2>/dev/null || true)"
+    if [[ -n "${other}" ]]; then
+        echo "${other} is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
+        return 0
+    fi
+    command -v lsattr >/dev/null 2>&1 || return 0
+    other="$(as_app_user "$1" lsattr -R -a "${up}" 2>/dev/null | awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ { sub(/^[^ ]+ +/, ""); if ($0 !~ /\/\.\.$/) { print; exit } }' || true)"
+    [[ -z "${other}" ]] || echo "${other} is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
+}
+
+# rivetit_guards_now APP_DIR: the guard files (index.php, .htaccess) go in before the files are copied, and again when the copy stops.
+rivetit_guards_now() {
+    ( rivetit_write_upload_guards "$1" "${RIVETIT_WORK_DIR:-/nonexistent}" ) \
+        || warn "The guard files in $1/uploads could not be written. Do not open the site until a restore has finished."
+}
+
 rivetit_sync_uploads() {
-    local src="$1" app="$2" up ist type owner id1 id2 fd wu="" wg="" fdp
+    local src="$1" app="$2" up why hold stage wu="" wg="" removed=0 copied=0
     up="${app}/uploads"
-    if [[ ! -e "${up}" && ! -L "${up}" ]]; then mkdir -- "${up}" || die "Cannot create ${up}."; fi
-    ist="$(stat -c "%F|%U|%d:%i" -- "${up}" 2>/dev/null)" || die "Cannot inspect ${up}."
-    type="${ist%%|*}"; owner="${ist#*|}"; id1="${owner#*|}"; owner="${owner%%|*}"
-    [[ ! -L "${up}" && "${type}" == "directory" ]] || die "Refusing to restore uploads: ${up} is a ${type} (a symlink or non-directory); root will not write through it. Remove it and re-run."
-    if _rivetit_is_root; then
-        wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"
-        [[ "${owner}" == "${wu}" || "${owner}" == "root" ]] || die "Refusing to restore uploads: ${up} is owned by '${owner}', not the web user '${wu}' or root."
+    why="$(rivetit_uploads_link_problem "${app}")" || exit 1
+    [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
+    [[ ! -e "${up}" || -d "${up}" ]] || die "Refusing to restore uploads: ${up} is not a directory."
+    if _rivetit_is_root; then wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"; fi
+    if [[ ! -e "${up}" ]] && ! as_app_user "${app}" mkdir -- "${up}" 2>/dev/null; then
+        { mkdir -- "${up}" && { [[ -z "${wu}" ]] || chown -h -- "${wu}:${wg}" "${up}"; }; } || die "Cannot create ${up}."
     fi
-    exec {fd}< "${up}" || die "Cannot open ${up}."
-    id2="$(stat -L -c '%d:%i' -- "/proc/self/fd/${fd}" 2>/dev/null || true)"
-    if [[ "${id1}" != "${id2}" ]]; then exec {fd}<&-; die "Refusing to restore uploads: ${up} changed while it was being opened."; fi
-    fdp="/proc/self/fd/${fd}"
-    # Ownership and modes are applied BY rsync (--chown, --chmod), in the same pass that creates each entry: there is no separate chown/chmod
-    # walk afterwards that a link planted between the passes could redirect (chmod has no no-dereference mode). 770/660 = the 750/640
-    # base plus the group write install.sh gives uploads/.
-    local -a own=()
-    [[ -n "${wu}" ]] && own=("--chown=${wu}:${wg}")
-    info "Restoring uploads into ${up}${wu:+ as ${wu}:${wg}}..."
-    if ! rsync -rlptD --safe-links --no-owner --no-group "${own[@]}" --chmod=D770,F660 --delete "${src}/" "${fdp}/"; then
-        exec {fd}<&-; die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
+    why="$(rivetit_uploads_owner_problem "${app}")" || exit 1
+    [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
+    # the web user reads its copy from a folder only it and root can reach, under one of root's (nothing else can be put in its place)
+    hold="$(mktemp -d)"; register_tmpfile "${hold}"
+    stage="${hold}/stage"; mkdir -- "${stage}" || die "Cannot stage the backup's uploads."
+    mv -- "${src}" "${stage}/uploads" || die "Cannot stage the backup's uploads."
+    if [[ -n "${wu}" ]]; then
+        { chown -R -h -- "${wu}:${wg}" "${stage}" && chgrp -- "${wg}" "${hold}" && chmod 710 "${hold}"; } || die "Cannot hand the staged uploads to ${wu}."
     fi
-    # No symlink may remain in a tree root has just written (a planted one is refused loudly, not followed or chown'd).
-    if [[ -n "$(find -P "${fdp}/" -type l -print -quit 2>/dev/null)" ]]; then
-        exec {fd}<&-; die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    info "Restoring uploads into ${up}${wu:+ as ${wu}}: the old content is removed, then the backup's files are copied..."
+    as_app_user "${app}" find -P "${up}/" -type d -user "${wu:-$(id -un)}" -exec chmod u+rwx {} + 2>/dev/null || true
+    as_app_user "${app}" find -P "${up}/" -mindepth 1 -delete || removed=$?
+    # the guard files before any file
+    rivetit_guards_now "${app}"
+    # D770/F660 = the 750/640 base plus the group write install.sh gives uploads/
+    as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 "${stage}/uploads/" "${up}/" || copied=$?
+    # back to root before anything is cleaned up
+    [[ -z "${wu}" ]] || chown -R -h -- root:root "${hold}" || warn "Could not take back ${hold}."
+    if [[ "${removed}" -ne 0 || "${copied}" -ne 0 ]]; then
+        rivetit_guards_now "${app}"
+        die "The files in ${up} were NOT restored completely: the old content is removed before the copy, so ${up} now holds only part of the backup's files. The database and the keys are in place. Fix the cause shown above (for example free disk space), then run this restore again with the same backup. The safety backup taken at the start of this run (unless it was switched off) holds the files as they were."
     fi
-    exec {fd}<&-
+    # a link found now was put there during the restore, or came with the backup: say so rather than carry on
+    if [[ -n "$(as_app_user "${app}" find -P "${up}/" -type l -print -quit 2>/dev/null)" ]]; then
+        rivetit_guards_now "${app}"
+        die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    fi
     # Back-fill the index.php guard into every restored upload folder (IT-RT3-PANEL-GUARD); never fatal.
     if [[ -f "${app}/scripts/guard_upload_folders.php" ]] && command -v php >/dev/null 2>&1; then
         as_app_user "${app}" php "${app}/scripts/guard_upload_folders.php" >/dev/null 2>&1 || warn "guard_upload_folders.php failed; run it manually."
@@ -1923,6 +2002,39 @@ rivetit_refuse_system_database() {
     case "${1,,}" in
         mysql|sys|information_schema|performance_schema) die "'$1' is a database of the server itself, never a restore target. Check \$database in config.php. Nothing was changed." ;;
     esac
+}
+
+# rivetit_require_postgres_restore: what restoring the RMM PostgreSQL store needs, checked BEFORE anything is changed.
+rivetit_require_postgres_restore() {
+    ( rivetit_rmm_script rmm-postgres-restore.sh ) >/dev/null 2>&1 \
+        || die "This backup holds the RMM PostgreSQL store, and the root-owned restore script for it is not installed. Nothing was changed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release> (the commit id from the RivetCore release page), then run the restore again."
+    command_exists pg_restore || die "This backup holds the RMM PostgreSQL store, and pg_restore is not installed (apt-get install postgresql-client). Nothing was changed."
+}
+
+# rivetit_restore_postgres DUMP: after the control database (which holds the connection) is imported and the settings key is in place.
+rivetit_restore_postgres() {
+    local dump_file="$1"
+    announce "This backup includes an RMM PostgreSQL dump ($(basename "${dump_file}")). Restoring it into the RMM PostgreSQL store."
+    local env_lines
+    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
+        die "Could not read the RMM PostgreSQL connection from the restored control database (pg_dump_env.php failed); see its stderr above. The control database was restored; PostgreSQL was not."
+    fi
+    if [[ -z "${env_lines}" ]]; then
+        die "The manifest says this backup includes a PostgreSQL dump, but the restored control database's data store setting is not 'postgres'. Investigate before trusting this restore (the setting may have changed between the backup and this archive, or the restore target is wrong)."
+    fi
+    # Root runs the root-owned copy of the restore script with values from the web user's helper, validated (no eval, no path from the app).
+    local pgscript
+    pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
+    info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
+    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" bash "${pgscript}" < "${dump_file}" )
+    local rc=$?
+    [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and run the restore again, or restore PostgreSQL by hand from ${dump_file}."
+    success "RMM PostgreSQL store restored."
+
+    info "Reconciling the control database against the restored PostgreSQL store (read-only)..."
+    if ! as_app_user "${APP_DIR}" php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
+        warn "rmm-store-verify.php reported findings (see above) or could not run - review them before trusting the RMM history (orphan rows, ledger drift and a hot store older/newer than the control database are all explained in docs/rmm/POSTGRES.md section 8.6). This does NOT fail the restore: both databases are already restored."
+    fi
 }
 
 # rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that
@@ -1982,12 +2094,39 @@ rivetit_publish_quarantine() {
 RIVETIT_UPLOAD_TOOL_DIR=""
 rivetit_prepare_upload_tool() {
     local dest="$1/uploads" probe
-    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    local why
+    why="$(rivetit_uploads_link_problem "$1")" || exit 1
+    [[ -z "${why}" ]] || die "Nothing was changed: ${why}."
+    why="$(rivetit_uploads_owner_problem "$1")" || exit 1
+    [[ -z "${why}" ]] || die "Nothing was changed: ${why}."
     RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
     install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
     probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
     ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
         || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
+    rivetit_keep_old_htaccess "$1"
+}
+
+# rivetit_keep_old_htaccess APP_DIR: an uploads/.htaccess that differs from the shipped one is replaced by a command-line restore, so a copy is
+# kept beside the restore log first (root only, never inside the web folder). Called before anything is changed.
+RIVETIT_KEPT_HTACCESS=""
+rivetit_keep_old_htaccess() {
+    local file="$1/uploads/.htaccess" dir
+    [[ -f "${file}" && ! -L "${file}" ]] || return 0
+    dir="${LOG_FILE%.log}-kept/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    ( umask 077; mkdir -p -- "${dir}" && as_app_user "$1" timeout 10 head -c 1048576 -- "${file}" > "${dir}/uploads.htaccess" ) \
+        || die "Cannot keep a copy of ${file} in ${dir}. Nothing was changed."
+    if cmp -s -- "${dir}/uploads.htaccess" "${_COMMON_LIB_DIR}/uploads.htaccess"; then
+        rm -f -- "${dir}/uploads.htaccess"; rmdir -- "${dir}" 2>/dev/null || true
+        return 0
+    fi
+    RIVETIT_KEPT_HTACCESS="${dir}/uploads.htaccess"
+}
+
+rivetit_report_kept_htaccess() {   # APP_DIR
+    [[ -n "${RIVETIT_KEPT_HTACCESS}" ]] || return 0
+    ! as_app_user "$1" timeout 10 cat -- "$1/uploads/.htaccess" 2>/dev/null | cmp -s - "${RIVETIT_KEPT_HTACCESS}" || return 0
+    warn "Your customised $1/uploads/.htaccess was replaced by the shipped one. The previous file is kept at ${RIVETIT_KEPT_HTACCESS}: compare the two and put your changes back."
 }
 
 rivetit_report_skipped_uploads() {
@@ -2134,6 +2273,34 @@ _cleanup_tmpfiles() {
         fi
     done
 }
+# Put between `sudo -u <owner>` / `runuser -u <owner> --` and the command for every git, composer and update_cli call run as the owner.
+# On Ubuntu, classic sudo gives an account with a same-named group umask 002, and what git or composer then writes is group-writable.
+# It has to be set inside the child: the account switch sets the umask anew.
+RIVETIT_UMASK=(sh -c 'umask 022; exec "$@"' sh)
+
+# The parts of .git that hold code or settings: update.sh checks them for a privileged owner, and the installer's report says the same.
+# What the tools load from outside deploy/ (apply-web-routes.sh): copied to <dest>/src/Ops in every way the tools get installed.
+RIVETIT_TOOL_SOURCES=(src/Ops/NginxConf.php src/Ops/WebRoutes.php src/Ops/WebRoutesConverter.php)
+RIVETIT_GIT_CODE_PARTS=(.git/objects .git/refs .git/HEAD .git/hooks .git/info)
+
+# rivetit_group_write_shared OWNER: reads NUL-separated paths that have the group write bit; prints the first one where that bit lets
+# someone other than OWNER (or root) write (lib/group_write_shared.py says when), and nothing when none does.
+rivetit_group_write_shared() {
+    local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/group_write_shared.py"
+    python3 -I "${lib}" "$1" || echo "(group membership could not be checked)"
+}
+
+# rivetit_unlocked CMD...: every switch to another account goes through this. The command gets no handle on the tools' locks: a process
+# it leaves behind could otherwise hold one and block every later backup, restore and update.
+rivetit_unlocked() {
+    ( for _f in /proc/"${BASHPID}"/fd/*; do
+          case "$(readlink -- "${_f}" 2>/dev/null)" in
+              */tools.lock|*/refresh.lock) _n="${_f##*/}"; exec {_n}<&- ;;
+          esac
+      done
+      "$@" )
+}
+
 # ignore_git_filemode APP_DIR [OWNER]: install.sh's set_file_permissions rewrites every file to 640/750, which git sees as
 # mode changes on the tracked executables (cron/*.php, scripts/*.php, deploy/*.sh). A later `git pull` that touches any of
 # them aborts with "Your local changes would be overwritten", leaving the instance un-updatable. Mode bits are not content,
@@ -2142,7 +2309,7 @@ ignore_git_filemode() {
     local app="${1:?app dir}" owner="${2:-}"
     [[ -d "${app}/.git" ]] || return 0
     local -a g=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
-    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
+    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" "${RIVETIT_UMASK[@]}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
     [[ "$("${g[@]}" config --get core.fileMode 2>/dev/null || true)" == "false" ]] && return 0
     "${g[@]}" config core.fileMode false || warn "Could not set core.fileMode=false in ${app}; a later update may be blocked by file-mode differences."
 }

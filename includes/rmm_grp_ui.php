@@ -333,7 +333,8 @@ function rivetRmmGrpDetail(array $vm, array $ctx): string
     $g = $vm['group'];
     $gid = (int) $g['group_id'];
     $self = '/agent/rmm_groups.php?group_id=' . $gid;
-    $o = rivetRmmAutoHeader((string) $g['name'], 'layer-group', '<a class="btn btn-outline-secondary btn-sm" href="/agent/rmm_groups.php"><i class="fas fa-arrow-left me-1" aria-hidden="true"></i>All groups</a>',
+    $o = rivetRmmAutoHeader((string) $g['name'], 'layer-group', '<a class="btn btn-outline-secondary btn-sm" href="/agent/rmm_groups.php"><i class="fas fa-arrow-left me-1" aria-hidden="true"></i>All groups</a>'
+        . (!empty($ctx['perm']['admin']) && rivetRmmFeatureOn('scripts') ? ' <a class="btn btn-primary btn-sm" href="/agent/rmm_schedules.php?new=1&amp;group_id=' . $gid . '"><i class="fas fa-clock me-1" aria-hidden="true"></i>Schedule a script</a>' : ''),
         (string) ($g['description'] ?? '') !== '' ? (string) $g['description'] : 'Devices in this group.');
     $o .= rivetRmmGrpReadOnlyNote($ctx['perm']);
     if ($manage) {

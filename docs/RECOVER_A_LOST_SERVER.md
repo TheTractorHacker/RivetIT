@@ -102,7 +102,9 @@ If the old server had a key file, add `--key-file=/root/restore/keys.json` to th
 `--no-pre-restore-backup-confirmed` skips the safety copy of what is on the server now. That is right only on a fresh
 install like this one.
 
-If `/usr/local/lib/rivetit/deploy` does not exist, run `sudo deploy/install-trusted-tooling.sh --web-user=www-data` from
+`"$d"` is the fresh download from [Running the server tools as root](DEPLOYMENT.md#running-the-server-tools-as-root).
+
+If `/usr/local/lib/rivetit/deploy` does not exist, run `bash "$d"/deploy/install-trusted-tooling.sh --web-user=www-data` from
 the cloned folder and try again.
 
 ## Procedure B: a zip from Admin > Backup (`itflow_*.zip`)
