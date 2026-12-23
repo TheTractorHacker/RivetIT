@@ -31,7 +31,19 @@ Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.
 
 ## Rotation
 
-`keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep the old key for one backup cycle -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
+`keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep a copy of the old key file as long as the oldest backup you keep (an old database dump still needs the old key) -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
+
+## Repairing a removed key
+
+**How you notice:** Administration > Security > Encryption keys shows a red message naming the key, the administrator gets the alert "Stored secrets cannot be opened: a key is missing" after the nightly run, and `sudo -u www-data php scripts/keys_cli.php status --inventory` (in the app folder) lists the values under a key that the file does not hold.
+
+If the page says the key file **cannot be used**, no key is missing: give the file back its owner (`root`), group (the web server's) and mode `0640`, in a folder the web server can enter.
+
+**The repair comes with the key tool (next update). Keep every keys.json.bak file until then, and don't change keys.**
+
+The missing key is in an older copy of the file: your copy off the server; `/etc/rivetit/keys.json.bak-<n>`, which the key panel and `keys_cli.php` write before every change; or `keys.json.pre-restore-<time>`, which a restore writes.
+
+An old database dump still needs the key it was written with: after retiring a key, keep a copy of the old key file as long as your oldest backup.
 
 ## Credential vault v3 (flag off by default)
 
