@@ -1283,7 +1283,7 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
         }
         $rows .= '<tr><td class="ps-3"><a href="' . $self . '?schedule_id=' . $id . '">' . rmmH($s['name']) . '</a>' . ($nothing !== '' ? '<div class="small text-muted" style="min-width:11rem">Last run: ' . rmmH($nothing) . '</div>' : '') . '</td>'
             . '<td><a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '">' . rmmH($s['script_name'] !== '' ? $s['script_name'] : 'script #' . $s['script_id']) . '</a> v' . (int) $s['script_version'] . $newer . ($s['script_retired'] ? '<div>' . rivetRmmUiPill('off', 'Script retired') . '</div>' : '') . '</td>'
-            . '<td>' . rmmH($s['target_label']) . rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self, true) . '</td><td>' . rivetRmmScrCadenceHtml($s) . '</td><td>' . rivetRmmScrNextRunCell($s) . '</td>'
+            . '<td>' . rmmH($s['target_label']) . rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self, true) . '</td><td>' . rivetRmmScrCadenceHtml($s) . '</td><td class="text-nowrap">' . rivetRmmScrNextRunCell($s) . '</td>'
             . '<td>' . rivetRmmScrSchedulePill($s) . (!$s['approved'] && $s['approval_id'] ? '<div class="small"><a href="/agent/rmm_approvals.php?state=pending_approval#approval-' . (int) $s['approval_id'] . '">See the approval request</a></div>' : '') . '</td>'
             . '<td>' . $last . '</td><td class="text-end pe-3 rmm-table-actions">' . $acts . '</td></tr>';
     }
