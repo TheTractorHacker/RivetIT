@@ -769,6 +769,13 @@ function rivetRmmScrScriptView(array $ctx, array $get): array
 
 // ------------------------------------------------------------------ one script: renderers
 
+/** Whether a PowerShell script starts with a `param()` block, which the installed agent ignores. js/rmm_scr.js asks the same while typing. */
+function rivetRmmScrHasParamBlock(string $body): bool
+{
+    // only blank space, comments, `using` lines and attributes such as [CmdletBinding()] may stand before it
+    return preg_match('/\A(?>\xEF\xBB\xBF|\s++|<#.*?#>|#[^\n]*+|using\s[^\n]*+|\[(?>[^\[\]]++|\[[^\]]*+\])*+\])*+param\s*+\(/is', $body) === 1;
+}
+
 /** The editor form (create when `$script` is null). */
 function rivetRmmScrEditor(?array $script, string $csrf, array $ctx, ?array $draft = null): string
 {
@@ -801,7 +808,7 @@ function rivetRmmScrEditor(?array $script, string $csrf, array $ctx, ?array $dra
         . ($new ? ' data-lang-source="#scr_language"' : ' data-lang="' . rmmH($lang) . '"') . '>Limits: ' . number_format($maxBytes) . ' bytes; a PowerShell script is at most ' . number_format(ScriptLanguage::POWERSHELL_MAX_CHARS) . ' characters (it travels in an encoded command line).</div></div>'
         . rivetRmmExecContextField('scr_def', array_values(array_unique(array_merge(rivetRmmExecOfferedHere(), [(string) ($cur['execution_context'] ?? ($script['execution_context'] ?? 'system'))]))), (string) ($cur['execution_context'] ?? ($script['execution_context'] ?? 'system')), '', 'execution_context', 'Default context of this version', 'col-md-12')
         . '<div class="col-md-8"><label class="form-label" for="scr_note">Version note</label><input class="form-control" type="text" id="scr_note" name="note" maxlength="200" placeholder="What changed (kept with the new version)">'
-        . '<div class="form-text">PowerShell: with the new agent a script\'s own <code>param()</code> block works, with its defaults and the server\'s values. <code>#requires</code> is not enforced.</div>'
+        . '<div class="alert alert-warning small py-2 mb-0 mt-2' . ($lang === 'powershell' && rivetRmmScrHasParamBlock((string) ($cur['body'] ?? '')) ? '' : ' d-none') . '" id="scr_param_hint" role="status">The installed agent ignores a <code>param()</code> block at the top; set the values in the script text.</div>'
         . '<div class="form-text">Saving with a changed text or changed parameters makes a new, immutable, signed version. Saving only the settings below does not.</div></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_timeout">Default timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_timeout" name="timeout_s" value="' . rmmH((string) ($script['timeout_s'] ?? '')) . '" placeholder="instance default"></div>'
         . '<div class="col-md-12"><label class="form-label" for="scr_tags">Tags</label><input class="form-control" type="text" id="scr_tags" name="tags" maxlength="400" value="' . rmmH(implode(', ', (array) ($script['tags'] ?? []))) . '"><div class="form-text">Comma separated, up to 10 (letters, digits, spaces and _ . : -).</div></div>'

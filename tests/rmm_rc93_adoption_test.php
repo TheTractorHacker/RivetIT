@@ -182,4 +182,16 @@ $refused = false;
 try { $refused = $conn->query('INSERT INTO rc93_lock (id) VALUES (78)') === false; } catch (\mysqli_sql_exception) { $refused = true; }
 $conn->query('SET SESSION TRANSACTION READ WRITE');
 $ok($refused, 'a read only session stays read only');
+// the editor's hint about a param() block the installed agent ignores
+foreach (["param($a)", "  Param (\n[string]$a)", "# note\n<#\n help\n#>\nusing namespace System.IO\n[CmdletBinding()]\nparam()", "[Diagnostics.CodeAnalysis.SuppressMessageAttribute('x', '')]\nparam($a)"] as $body) {
+    $ok(rivetRmmScrHasParamBlock($body), 'a param block at the top: ' . json_encode($body));
+}
+foreach (["Get-Date", "function f { param($a) }", "# param($a)\nGet-Date", "<# param($a) #>\nGet-Date", "$x = 1\nparam($x)", ''] as $body) {
+    $ok(!rivetRmmScrHasParamBlock($body), 'no param block at the top: ' . json_encode($body));
+}
+$ed = ['script_id' => 1, 'name' => 'x', 'language' => 'powershell', 'current' => ['body' => 'param($a)']];
+$editor = static fn (array $s): string => rivetRmmScrEditor($s, 'tok', ['mysqli' => $db, 'uid' => 1, 'perm' => ['admin' => true, 'run_script' => true, 'run_saved' => true]]);
+$ok(preg_match('/mt-2" id="scr_param_hint"/', $editor($ed)) === 1, 'the editor shows the hint');
+$ok(str_contains($editor(['current' => ['body' => 'Get-Date']] + $ed), 'd-none" id="scr_param_hint"') && str_contains($editor(['language' => 'bash'] + $ed), 'd-none" id="scr_param_hint"'), 'and only then, and only for PowerShell');
+
 exit($fails ? 1 : 0);

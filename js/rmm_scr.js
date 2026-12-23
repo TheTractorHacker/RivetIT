@@ -36,6 +36,26 @@
         }
     }
 
+    // ---- editor hint: a PowerShell param() block at the top (the same question as rivetRmmScrHasParamBlock() in PHP)
+    var hint = document.getElementById('scr_param_hint');
+    var script = document.getElementById('scr_body');
+    if (hint && script) {
+        var picked = document.getElementById('scr_language');
+        var before = /^(\s+|<#[\s\S]*?#>|#[^\n]*|using\s[^\n]*|\[(?:[^\[\]]|\[[^\]]*\])*\])/i;
+        var fixed = counter ? counter.getAttribute('data-lang') : '';
+        var check = function () {
+            var text = script.value, m;
+            while ((m = before.exec(text))) { text = text.slice(m[0].length); }
+            hint.classList.toggle('d-none', !((picked ? picked.value : fixed) === 'powershell' && /^param\s*\(/i.test(text)));
+        };
+        script.addEventListener('input', check);
+        if (picked) {
+            picked.addEventListener('change', check);
+            if (window.jQuery) { window.jQuery(picked).on('change', check); }   // select2 announces its changes through jQuery
+        }
+        check();
+    }
+
     // ---- run buttons: the sentence of the confirmation dialog names the script, the version and the target
     function sentence(name, version, target, destructive) {
         return 'Run the script "' + name + '", version ' + version + ', on ' + target + '. One job is queued for each matching device that is linked and able to run it; a device that is offline runs it when it returns, until the job expires.'
