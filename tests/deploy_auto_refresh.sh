@@ -186,6 +186,22 @@ out="$(PATH="$D/bin:$PATH" bash -c 'set -uo pipefail; source "$1/deploy/lib/comm
 grep -q 'refresh.state' "$ROOT/deploy/update.sh" && ok "update.sh --refresh-tooling writes the same record" || bad "update.sh record"
 export RIVETIT_TRUSTED_DIR="$T/dest" RIVETIT_REFRESH_TEST_REPO="$T/github"
 
+# a copy with a file missing is completed, whatever the file's type, also with the version unchanged
+export RIVETIT_TRUSTED_DIR="$T/g/dest" RIVETIT_REFRESH_TEST_REPO="$T/g/github"
+fresh g
+cp -r "$ROOT/src" "$D/github/"; full="$(pub with-sources)"; git -C "$D/app" fetch -q origin; at "$full"; enable </dev/null
+listed() { cat "$D/dest/refresh.files"; }
+[[ $rc -eq 0 ]] && listed | grep -qx src/Ops/WebRoutes.php && listed | grep -qx deploy/lib/pg_dump_env.php && ok "the list of files the version brings is kept" || bad "list: $out"
+for f in src/Ops/WebRoutes.php deploy/lib/pg_dump_env.php deploy/templates/rivetit-locations.conf; do
+    rm "$D/dest/$f"; refresh --status; said="$out"; refresh
+    [[ "$said" == *"state=incomplete"* && $rc -eq 0 && -f "$D/dest/$f" && "$(installed)" == "$full" && "$(state)" == ok ]] && ok "missing $f: --status says incomplete, the next run completes it" || bad "missing $f rc=$rc: $said / $out"
+done
+# what an older refresher leaves: no list, and src/Ops empty
+rm "$D/dest/refresh.files" "$D"/dest/src/Ops/*; refresh; [[ $rc -eq 0 && -f "$D/dest/src/Ops/WebRoutes.php" && -f "$D/dest/refresh.files" ]] && ok "an empty src/Ops left by an older refresher is filled" || bad "empty src: $out"
+at "$old"; rm "$D/dest/src/Ops/WebRoutes.php"; refresh
+[[ $rc -eq 0 && "$(installed)" == "$full" && -f "$D/dest/src/Ops/WebRoutes.php" ]] && ok "app rolled back: the newer tools are completed, not stepped back" || bad "rolled back and incomplete: $out"
+export RIVETIT_TRUSTED_DIR="$T/dest" RIVETIT_REFRESH_TEST_REPO="$T/github"
+
 # what the pages say
 notice() { php -r 'function h($s){return $s;} require $argv[1]."/includes/update_checks.php"; echo strip_tags(trustedToolingNotice($argv[2], $argv[3]));' -- "$ROOT" "$T/app" "$T/dest/deploy"; }
 echo '# MARK-app' >>"$T/app/deploy/lib/common.sh"
@@ -196,5 +212,6 @@ st ahead "$now" "$now" x; [[ -z "$(notice)" ]] && ok "page: newer tools are not 
 st failed "$((now - 3600))" "$now" "GitHub could not be reached"; [[ "$(notice)" == *"refresh by themselves"* ]] && ok "page: a short failure does not warn" || bad "page short: $(notice)"
 st failed "$((now - 90000))" "$now" "GitHub could not be reached"; [[ "$(notice)" == *"is failing: GitHub could not be reached"* ]] && ok "page: a day of failure warns, with the reason" || bad "page long: $(notice)"
 st ok "$((now - 200000))" "$((now - 100000))" x; [[ "$(notice)" == *"has not run for more than a day"* ]] && ok "page: a stopped timer warns" || bad "page stale: $(notice)"
+st incomplete "$((now - 90000))" "$now" "files are missing"; [[ "$(notice)" == *"is failing: files are missing"* ]] && ok "page: incomplete for a day warns" || bad "page incomplete: $(notice)"
 st off "$now" "$now" x; [[ "$(notice)" == *"--enable"* ]] && ok "page: off, offers the one command" || bad "page off: $(notice)"
 exit $fail
