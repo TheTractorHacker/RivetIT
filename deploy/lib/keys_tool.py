@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """deploy/keys.sh: change the encryption key file. Root computes every new file itself; the app (web user) is only asked what it can open."""
-import base64, datetime, fcntl, glob, hashlib, json, os, pwd, re, secrets, shutil, signal, stat, subprocess, sys, tempfile
+import base64, datetime, fcntl, glob, hashlib, json, os, pwd, re, secrets, select, shutil, signal, stat, subprocess, sys, tempfile
 
 KID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,31}\Z')
 KEEP = 5
@@ -435,7 +435,8 @@ def change(a, old, before):
         print('--force: %d stored value(s) still use key "%s" (%s). Without the key they cannot be opened.' % (uses, kid, where))
     print('Removing key "%s". An old database dump still needs it: keep a copy of the key file as long as your oldest backup.' % kid)
     print('Type the key id to remove it: ', end='', flush=True)
-    if sys.stdin.readline().strip() != kid:
+    # the lock is held while this waits, so it does not wait for ever
+    if not select.select([sys.stdin], [], [], 120)[0] or sys.stdin.readline().strip() != kid:
         raise Stop('Not confirmed. Nothing was changed.')
     del d['keys'][kid]
     return d, kid
