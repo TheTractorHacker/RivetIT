@@ -613,9 +613,9 @@ function rivetRmmUiRemoteCard(array $vm): string
 }
 
 /**
- * "Another tool already manages this device" (administrators only, RivetCore 1.0.0-rc.32): turns off scheduled
- * scripts and scheduled patch installs for a device a different RMM/patch agent already handles. Monitoring,
- * inventory, patch scanning/compliance and a deliberate manual run are unaffected. Empty string for a non-admin
+ * "Another tool already manages this device" (administrators only, RivetCore 1.0.0-rc.32): turns off automatic
+ * patching, software deployment and policy scripts for a device a different RMM/patch agent already handles.
+ * Monitoring, inventory, patch scanning, scripts a person starts or schedules and automation rules that run one are unaffected. Empty string for a non-admin
  * (nothing to show or explain).
  */
 function rivetRmmUiAutomationCard(array $vm): string
@@ -627,7 +627,7 @@ function rivetRmmUiAutomationCard(array $vm): string
     $body = '<div class="card-body py-2"><div class="form-check form-switch">'
         . '<input class="form-check-input" type="checkbox" role="switch" id="rmm-automation-disabled"' . ($on ? ' checked' : '') . '>'
         . '<label class="form-check-label" for="rmm-automation-disabled">Another tool already manages this device</label></div>'
-        . '<div class="form-text">Turns off this device\'s scheduled scripts and scheduled patch installs, so a different RMM or patch agent already on it and RivetCore\'s own automation never fight. Monitoring, inventory, patch scanning/compliance and running a script or installing a patch on this device right now are unaffected.</div></div>';
+        . '<div class="form-text">Automatic updates, software installs and policy scripts do not run on this device, so a different RMM or patch agent and this one never fight. Scripts you start or schedule, and automation rules that run a script, do run on it. Monitoring, inventory and patch scanning are unaffected.</div></div>';
 
     return '<div class="col-lg-6"><section class="card card-dark mb-3" id="rmm-automation"><div class="card-header py-2 d-flex align-items-center flex-wrap" style="gap:4px">'
         . '<h6 class="mb-0 me-auto"><i class="fas fa-robot me-2 text-secondary" aria-hidden="true"></i>Automation</h6>'
