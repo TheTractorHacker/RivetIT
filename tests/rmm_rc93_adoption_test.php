@@ -175,4 +175,11 @@ $ok((int) $one('SELECT COUNT(*) FROM rc93_lock WHERE id = 77') === 0, 'audit ent
 $a1 = new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($conn);
 $a2 = new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($conn);
 $ok($a1->inTransaction() === false && $a1->transaction(static fn () => $a2->inTransaction()) === true && $a2->inTransaction() === false, 'two adapters on one connection agree about the transaction');
+// asking whether a transaction is open leaves a read only session read only
+$conn->query('SET SESSION TRANSACTION READ ONLY');
+$a1->inTransaction();
+$refused = false;
+try { $refused = $conn->query('INSERT INTO rc93_lock (id) VALUES (78)') === false; } catch (\mysqli_sql_exception) { $refused = true; }
+$conn->query('SET SESSION TRANSACTION READ WRITE');
+$ok($refused, 'a read only session stays read only');
 exit($fails ? 1 : 0);
