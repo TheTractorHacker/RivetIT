@@ -80,4 +80,7 @@ o="$(PATH="$W/bin:$PATH" PHP_INI_SCAN_DIR=":$W/ini" TMPDIR="$W/tmp" RIVETIT_REST
     main --app-dir="$1/web" --backup="$2" --passphrase-file="$1/pass" --confirm-restore --no-pre-restore-backup-confirmed' _ "$W" "$zip" 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$(cat "$W/web/uploads/clients/note.txt" 2>/dev/null)" == "attached file" && -f "$W/web/uploads/kb/1/a.txt" ]] \
     && grep -q 'Require all denied' "$W/web/uploads/kb/.htaccess" && ok "restore_admin_zip.sh puts the files back from the same zip" || bad "finish: rc=$rc $(tail -8 <<< "$o")"
+kept="$(ls "$W"/finish-kept/*/uploads.htaccess 2>/dev/null | head -1)"
+[[ -n "$kept" && "$(cat "$kept")" == '# own rules' && "$(stat -c %a "$kept")" == 600 && "$o" == *"customised"*"$kept"* ]] \
+    && ok "a replaced uploads/.htaccess is kept outside the web folder and named at the end" || bad "kept htaccess: $kept $(tail -6 <<< "$o")"
 exit $fail

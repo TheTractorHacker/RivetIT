@@ -277,6 +277,40 @@ see `--help` for the full list.
 
 ---
 
+## Uploads on another disk
+
+`uploads/` must be a real folder, not a link: `restore.sh` and `restore_admin_zip.sh` refuse a linked one, and `backup.sh` leaves its files out
+and reports the backup as failed. To keep the files on another disk, mount a folder of that disk at `uploads/` with a bind mount. As root, for an
+app in `/var/www/rivetit.example.com` and the new disk at `/mnt/data`:
+
+```bash
+app=/var/www/rivetit.example.com
+mkdir -p /mnt/data/rivetit-uploads
+cp -a "$app/uploads/." /mnt/data/rivetit-uploads/     # skip if the files are already there (uploads is a link to this folder)
+if [ -L "$app/uploads" ]; then rm "$app/uploads"; else mv "$app/uploads" /root/rivetit-uploads.old; fi   # not inside the web folder
+mkdir "$app/uploads"
+echo "/mnt/data/rivetit-uploads $app/uploads none bind 0 0" >> /etc/fstab
+mount "$app/uploads"
+chown -R www-data:www-data "$app/uploads"
+```
+
+Check that the files are there and the app opens them, then delete `/root/rivetit-uploads.old`.
+
+## When uploads cannot be replaced
+
+A restore removes what is in `uploads/` and copies the backup's files, as the web server account. It stops before anything changes when a
+**folder** inside `uploads/` belongs to another account, or something there is marked immutable or append-only. Put the whole folder aside
+and create a new one (as root; keep the old one outside the web folder):
+
+```bash
+app=/var/www/rivetit.example.com
+mv "$app/uploads" /root/rivetit-uploads.old
+install -d -o www-data -g www-data -m 770 "$app/uploads"
+```
+
+Run the restore again, then delete `/root/rivetit-uploads.old` once you have what you need from it. With a bind mount, move the folder on the
+other disk aside instead and create a new one in its place, then mount it again.
+
 ## backup.sh + systemd timer
 
 Scheduled, encrypted backups of the database and `uploads/`, run automatically via a companion systemd

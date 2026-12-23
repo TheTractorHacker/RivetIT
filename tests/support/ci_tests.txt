@@ -52,6 +52,7 @@ tests/deploy_no_root_from_app.sh
 tests/deploy_lock_handles.sh
 tests/deploy_key_tool.sh
 tests/deploy_update_owner.sh
+tests/deploy_uploads_swap.sh
 tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh

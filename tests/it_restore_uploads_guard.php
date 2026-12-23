@@ -112,6 +112,27 @@ $ok('the finishing command runs the root-owned copy', str_contains($with, "$tmp/
 $ok('without that copy no command is printed, only where to read', !str_contains($without, '.sh') && str_contains($without, 'Finishing a restore without the root-owned tools')
     && str_contains((string) file_get_contents("$root/deploy/README.md"), '### Finishing a restore without the root-owned tools'));
 $ok('both say to delete the passphrase file', str_contains($with, 'rm /root/backup.pass') && str_contains($without, 'rm /root/backup.pass'));
+// the server's own uploads/.htaccess is never rewritten, so no failure can leave the shipped one in its place
+mkdir("$tmp/own/st", 0700, true); mkdir("$tmp/own/up", 0700); file_put_contents("$tmp/own/st/a.txt", 'x');
+file_put_contents("$tmp/own/up/.htaccess", "# customised\n"); link("$tmp/own/up/.htaccess", "$tmp/own/kept");
+setupPublishUploads("$tmp/own/st", "$tmp/own/up", ['.htaccess' => 'from the backup']);
+clearstatcache();
+$ok('a customised uploads/.htaccess is the same file afterwards', file_get_contents("$tmp/own/up/.htaccess") === "# customised\n" && fileinode("$tmp/own/up/.htaccess") === fileinode("$tmp/own/kept"));
+
+// a linked uploads folder (the link's required owner is root; here this account stands in for it)
+$me = fileowner($tmp);
+mkdir("$tmp/ln/app", 0700, true); mkdir("$tmp/ln/data"); mkdir("$tmp/ln/st"); file_put_contents("$tmp/ln/st/a.txt", 'x');
+symlink("$tmp/ln/data", "$tmp/ln/app/uploads");
+$ok('a usable link is accepted', setupUploadsTargetProblem("$tmp/ln/app/uploads/", "$tmp/ln/st", $me) === null);
+$ok('files go into the folder it leads to', setupPublishUploads("$tmp/ln/st", "$tmp/ln/app/uploads/", []) === [] && is_file("$tmp/ln/data/a.txt") && is_link("$tmp/ln/app/uploads"));
+$refused = static fn (string $target, int $owner) => (unlink("$tmp/ln/app/uploads") && symlink($target, "$tmp/ln/app/uploads"))
+    && str_starts_with((string) setupUploadsTargetProblem("$tmp/ln/app/uploads/", "$tmp/ln/st", $owner), 'uploads is a link that cannot be used');
+$ok('refused: a link the web server account made', $me === 0 || $refused("$tmp/ln/data", 0));
+$ok('refused: a folder of another account', $me === 0 || $refused('/usr/share', $me));
+$ok('refused: a folder that holds the app', $refused("$tmp/ln", $me));
+$ok('refused: a link that leads nowhere', $refused("$tmp/ln/gone", $me));
+$ok('the command-line restores point to a bind mount and the docs hold the example', str_contains((string) file_get_contents("$root/deploy/lib/common.sh"), 'bind mount') && str_contains((string) file_get_contents("$root/deploy/README.md"), '## Uploads on another disk'));
+$ok('both command-line restores name a replaced uploads/.htaccess at the end', array_filter(['restore.sh', 'restore_admin_zip.sh'], static fn (string $f): bool => !str_contains((string) file_get_contents("$root/deploy/$f"), 'rivetit_report_kept_htaccess')) === []);
 deleteDir($tmp);
 $ok('the wizard applies the settings key before the uploads', strpos($index, '$manifestResult = applyManifestSettingsEncKey(') < strpos($index, '$notRestored = setupPublishUploads('));
 

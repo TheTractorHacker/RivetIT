@@ -1885,42 +1885,81 @@ load_settings_key_file() {
     success "Settings-encryption key read from ${path}$( [[ -n "${want_fp}" ]] && printf ' (fingerprint matches the backup)' ) - will apply it to config.php after import."
 }
 
-# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents as root WITHOUT following anything the web
-# user controls. The web user owns APP_DIR, so it can swap uploads/ for a symlink (ln -s /etc/profile.d uploads) at any time; `rsync --delete src/
-# APP_DIR/uploads/` would then delete into and write through it as root. Here: (1) APP_DIR/uploads must not be a symlink and must be a directory
-# owned by the web user or root (created by root when missing); (2) the directory is OPENED, the opened inode is compared with the one that was
-# checked, and rsync/chown/chmod then work through /proc/self/fd/N, so a swap after the check changes nothing; (3) rsync gets -rlptD --safe-links
-# --no-owner --no-group (symlinks it copies are never ones pointing outside the tree), chown -R/find -H never traverse a link inside it.
-# The web user comes from rivetit_web_user when this shell is root; chown is skipped for a non-root caller (tests).
+# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents (SRC_DIR is moved, not copied).
+# APP_DIR belongs to the web user, so anything under uploads/ can change while the restore runs: root does no work there. The copy, and every
+# look into the folder afterwards, run AS the web user, which can then reach nothing it could not reach on its own. A linked uploads/ is not
+# used at all (rivetit_uploads_link_problem): use a bind mount for another disk.
+rivetit_sync_uploads_user() {   # APP_DIR: the account uploads/ belongs to
+    if _rivetit_is_root; then rivetit_web_user "$1"; else id -un; fi
+}
+
+# rivetit_uploads_link_problem APP_DIR: why uploads/ cannot be used because it is a link; prints nothing otherwise. The link is never resolved.
+rivetit_uploads_link_problem() {
+    [[ -L "$1/uploads" ]] || return 0
+    echo "$1/uploads is a link. The restore and backup scripts do not work through a link: to keep uploads on another disk, mount it there with a bind mount instead (deploy/README.md, \"Uploads on another disk\")"
+}
+
+# rivetit_uploads_owner_problem APP_DIR: why the old content of uploads/ could not be replaced; prints nothing when it can. A file of another
+# account does not matter (it is removed from a folder of the web user's and written again); a FOLDER of another account does, and so does
+# anything marked immutable or append-only. Looked at as the web user, before anything changes.
+rivetit_uploads_owner_problem() {
+    local up="$1/uploads" user other way
+    [[ -d "${up}" && ! -L "${up}" ]] || return 0
+    user="$(rivetit_sync_uploads_user "$1")" || exit 1
+    way='rename the uploads folder and create a new one (deploy/README.md, "When uploads cannot be replaced")'
+    other="$(as_app_user "$1" find -P "${up}" -type d '!' -user "${user}" -print -quit 2>/dev/null || true)"
+    if [[ -n "${other}" ]]; then
+        echo "${other} is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
+        return 0
+    fi
+    command -v lsattr >/dev/null 2>&1 || return 0
+    other="$(as_app_user "$1" lsattr -R -a "${up}" 2>/dev/null | awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ { sub(/^[^ ]+ +/, ""); if ($0 !~ /\/\.\.$/) { print; exit } }' || true)"
+    [[ -z "${other}" ]] || echo "${other} is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
+}
+
+# rivetit_guards_now APP_DIR: the guard files (index.php, .htaccess) go in before the files are copied, and again when the copy stops.
+rivetit_guards_now() {
+    ( rivetit_write_upload_guards "$1" "${RIVETIT_WORK_DIR:-/nonexistent}" ) \
+        || warn "The guard files in $1/uploads could not be written. Do not open the site until a restore has finished."
+}
+
 rivetit_sync_uploads() {
-    local src="$1" app="$2" up ist type owner id1 id2 fd wu="" wg="" fdp
+    local src="$1" app="$2" up why hold stage wu="" wg="" removed=0 copied=0
     up="${app}/uploads"
-    if [[ ! -e "${up}" && ! -L "${up}" ]]; then mkdir -- "${up}" || die "Cannot create ${up}."; fi
-    ist="$(stat -c "%F|%U|%d:%i" -- "${up}" 2>/dev/null)" || die "Cannot inspect ${up}."
-    type="${ist%%|*}"; owner="${ist#*|}"; id1="${owner#*|}"; owner="${owner%%|*}"
-    [[ ! -L "${up}" && "${type}" == "directory" ]] || die "Refusing to restore uploads: ${up} is a ${type} (a symlink or non-directory); root will not write through it. Remove it and re-run."
-    if _rivetit_is_root; then
-        wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"
-        [[ "${owner}" == "${wu}" || "${owner}" == "root" ]] || die "Refusing to restore uploads: ${up} is owned by '${owner}', not the web user '${wu}' or root."
+    why="$(rivetit_uploads_link_problem "${app}")" || exit 1
+    [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
+    [[ ! -e "${up}" || -d "${up}" ]] || die "Refusing to restore uploads: ${up} is not a directory."
+    if _rivetit_is_root; then wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"; fi
+    if [[ ! -e "${up}" ]] && ! as_app_user "${app}" mkdir -- "${up}" 2>/dev/null; then
+        { mkdir -- "${up}" && { [[ -z "${wu}" ]] || chown -h -- "${wu}:${wg}" "${up}"; }; } || die "Cannot create ${up}."
     fi
-    exec {fd}< "${up}" || die "Cannot open ${up}."
-    id2="$(stat -L -c '%d:%i' -- "/proc/self/fd/${fd}" 2>/dev/null || true)"
-    if [[ "${id1}" != "${id2}" ]]; then exec {fd}<&-; die "Refusing to restore uploads: ${up} changed while it was being opened."; fi
-    fdp="/proc/self/fd/${fd}"
-    # Ownership and modes are applied BY rsync (--chown, --chmod), in the same pass that creates each entry: there is no separate chown/chmod
-    # walk afterwards that a link planted between the passes could redirect (chmod has no no-dereference mode). 770/660 = the 750/640
-    # base plus the group write install.sh gives uploads/.
-    local -a own=()
-    [[ -n "${wu}" ]] && own=("--chown=${wu}:${wg}")
-    info "Restoring uploads into ${up}${wu:+ as ${wu}:${wg}}..."
-    if ! rsync -rlptD --safe-links --no-owner --no-group "${own[@]}" --chmod=D770,F660 --delete "${src}/" "${fdp}/"; then
-        exec {fd}<&-; die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
+    why="$(rivetit_uploads_owner_problem "${app}")" || exit 1
+    [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
+    # the web user reads its copy from a folder only it and root can reach, under one of root's (nothing else can be put in its place)
+    hold="$(mktemp -d)"; register_tmpfile "${hold}"
+    stage="${hold}/stage"; mkdir -- "${stage}" || die "Cannot stage the backup's uploads."
+    mv -- "${src}" "${stage}/uploads" || die "Cannot stage the backup's uploads."
+    if [[ -n "${wu}" ]]; then
+        { chown -R -h -- "${wu}:${wg}" "${stage}" && chgrp -- "${wg}" "${hold}" && chmod 710 "${hold}"; } || die "Cannot hand the staged uploads to ${wu}."
     fi
-    # No symlink may remain in a tree root has just written (a planted one is refused loudly, not followed or chown'd).
-    if [[ -n "$(find -P "${fdp}/" -type l -print -quit 2>/dev/null)" ]]; then
-        exec {fd}<&-; die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    info "Restoring uploads into ${up}${wu:+ as ${wu}}: the old content is removed, then the backup's files are copied..."
+    as_app_user "${app}" find -P "${up}/" -type d -user "${wu:-$(id -un)}" -exec chmod u+rwx {} + 2>/dev/null || true
+    as_app_user "${app}" find -P "${up}/" -mindepth 1 -delete || removed=$?
+    # the guard files before any file
+    rivetit_guards_now "${app}"
+    # D770/F660 = the 750/640 base plus the group write install.sh gives uploads/
+    as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 "${stage}/uploads/" "${up}/" || copied=$?
+    # back to root before anything is cleaned up
+    [[ -z "${wu}" ]] || chown -R -h -- root:root "${hold}" || warn "Could not take back ${hold}."
+    if [[ "${removed}" -ne 0 || "${copied}" -ne 0 ]]; then
+        rivetit_guards_now "${app}"
+        die "The files in ${up} were NOT restored completely: the old content is removed before the copy, so ${up} now holds only part of the backup's files. The database and the keys are in place. Fix the cause shown above (for example free disk space), then run this restore again with the same backup. The safety backup taken at the start of this run (unless it was switched off) holds the files as they were."
     fi
-    exec {fd}<&-
+    # a link found now was put there during the restore, or came with the backup: say so rather than carry on
+    if [[ -n "$(as_app_user "${app}" find -P "${up}/" -type l -print -quit 2>/dev/null)" ]]; then
+        rivetit_guards_now "${app}"
+        die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    fi
     # Back-fill the index.php guard into every restored upload folder (IT-RT3-PANEL-GUARD); never fatal.
     if [[ -f "${app}/scripts/guard_upload_folders.php" ]] && command -v php >/dev/null 2>&1; then
         as_app_user "${app}" php "${app}/scripts/guard_upload_folders.php" >/dev/null 2>&1 || warn "guard_upload_folders.php failed; run it manually."
@@ -2055,12 +2094,39 @@ rivetit_publish_quarantine() {
 RIVETIT_UPLOAD_TOOL_DIR=""
 rivetit_prepare_upload_tool() {
     local dest="$1/uploads" probe
-    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    local why
+    why="$(rivetit_uploads_link_problem "$1")" || exit 1
+    [[ -z "${why}" ]] || die "Nothing was changed: ${why}."
+    why="$(rivetit_uploads_owner_problem "$1")" || exit 1
+    [[ -z "${why}" ]] || die "Nothing was changed: ${why}."
     RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
     install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
     probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
     ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
         || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
+    rivetit_keep_old_htaccess "$1"
+}
+
+# rivetit_keep_old_htaccess APP_DIR: an uploads/.htaccess that differs from the shipped one is replaced by a command-line restore, so a copy is
+# kept beside the restore log first (root only, never inside the web folder). Called before anything is changed.
+RIVETIT_KEPT_HTACCESS=""
+rivetit_keep_old_htaccess() {
+    local file="$1/uploads/.htaccess" dir
+    [[ -f "${file}" && ! -L "${file}" ]] || return 0
+    dir="${LOG_FILE%.log}-kept/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    ( umask 077; mkdir -p -- "${dir}" && as_app_user "$1" timeout 10 head -c 1048576 -- "${file}" > "${dir}/uploads.htaccess" ) \
+        || die "Cannot keep a copy of ${file} in ${dir}. Nothing was changed."
+    if cmp -s -- "${dir}/uploads.htaccess" "${_COMMON_LIB_DIR}/uploads.htaccess"; then
+        rm -f -- "${dir}/uploads.htaccess"; rmdir -- "${dir}" 2>/dev/null || true
+        return 0
+    fi
+    RIVETIT_KEPT_HTACCESS="${dir}/uploads.htaccess"
+}
+
+rivetit_report_kept_htaccess() {   # APP_DIR
+    [[ -n "${RIVETIT_KEPT_HTACCESS}" ]] || return 0
+    ! as_app_user "$1" timeout 10 cat -- "$1/uploads/.htaccess" 2>/dev/null | cmp -s - "${RIVETIT_KEPT_HTACCESS}" || return 0
+    warn "Your customised $1/uploads/.htaccess was replaced by the shipped one. The previous file is kept at ${RIVETIT_KEPT_HTACCESS}: compare the two and put your changes back."
 }
 
 rivetit_report_skipped_uploads() {
