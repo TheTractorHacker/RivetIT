@@ -28,7 +28,7 @@ $mkConfig = function (string $dir) use ($origKey): string {
 };
 $mkDir = function (string $name) use ($base): string { $d = "$base/$name"; mkdir($d, 0700); return $d; };
 $encrypt = function (string $dir, array $manifest, string $pass) use ($base): void {
-    file_put_contents("$base/pt.json", json_encode($manifest));
+    file_put_contents("$base/pt.json", json_encode($manifest + ['schema_version' => 2, 'db_name' => 'x', 'installation_id' => 'y', 'backup_timestamp' => '20260101000000']));
     file_put_contents("$base/pw", $pass);
     exec(sprintf('openssl enc -aes-256-cbc -pbkdf2 -salt -in %s -out %s -pass file:%s 2>&1', escapeshellarg("$base/pt.json"), escapeshellarg("$dir/backup-manifest.json.enc"), escapeshellarg("$base/pw")));
 };

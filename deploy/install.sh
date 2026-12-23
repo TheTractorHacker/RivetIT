@@ -37,6 +37,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/version_check.sh
+source "${SCRIPT_DIR}/lib/version_check.sh"
 # shellcheck source=./lib/cron_manager.sh
 source "${SCRIPT_DIR}/lib/cron_manager.sh"
 # shellcheck source=./lib/nginx_login_limit.sh
@@ -315,6 +317,9 @@ not prompted for — the restored backup already has all of that):
                             not verify (zips made before signing existed, or an
                             install whose settings key was empty). Never the
                             default; only after verifying where the zip came from.
+  --restore-even-if-version-unknown
+                             Passed to the restore script: restore even when the backup's database version cannot be
+                             compared with this code. A backup newer than this code is always refused.
   --settings-key-file=<path>  Pass --settings-key-file to restore.sh /
                             restore_admin_zip.sh: the file holding the original
                             config_settings_enc_key (the .settings-key sidecar
@@ -376,6 +381,7 @@ parse_args() {
             --allow-unsigned)              RESTORE_ALLOW_UNSIGNED=1 ;;
             --settings-key-file=*)         RESTORE_SETTINGS_KEY_FILE="${arg#*=}" ;;
             --allow-unauthenticated)       RESTORE_ALLOW_UNAUTH=1 ;;
+            --restore-even-if-version-unknown) RESTORE_UNKNOWN_VERSION_OK=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -443,8 +449,8 @@ validate_restore_args() {
     elif [[ "${USE_EXISTING_KEYFILE_ARG}" -eq 1 ]]; then
         die "--use-existing-keyfile only applies together with --keyfile=<abs path>."
     fi
-    if [[ -z "${RESTORE_FROM}" ]] && { [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 || "${RESTORE_ALLOW_UNAUTH}" -eq 1 || -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; }; then
-        die "--allow-unsigned / --allow-unauthenticated / --settings-key-file only apply together with --restore-from."
+    if [[ -z "${RESTORE_FROM}" ]] && { [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 || "${RESTORE_ALLOW_UNAUTH}" -eq 1 || "${RESTORE_UNKNOWN_VERSION_OK}" -eq 1 || -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; }; then
+        die "--allow-unsigned / --allow-unauthenticated / --settings-key-file / --restore-even-if-version-unknown only apply together with --restore-from."
     fi
     if [[ -n "${RESTORE_FROM}" || -n "${RESTORE_PASSPHRASE_FILE}" ]]; then
         [[ -n "${RESTORE_FROM}" ]] || die "--restore-passphrase-file was given without --restore-from — both are required together."
@@ -1479,12 +1485,19 @@ build_zip_restore_args() {
     if [[ -n "${RESTORE_PASSPHRASE_FILE}" ]]; then out_ref+=(--passphrase-file="${RESTORE_PASSPHRASE_FILE}"); fi
     if [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 ]]; then out_ref+=(--allow-unsigned); fi
     if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+    if [[ "${RESTORE_UNKNOWN_VERSION_OK}" -eq 1 ]]; then out_ref+=(--restore-even-if-version-unknown); fi
 }
 build_tar_restore_args() {
     local -n out_ref="$1"
     out_ref=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore --no-pre-restore-backup-confirmed)
     if [[ "${RESTORE_ALLOW_UNAUTH}" -eq 1 ]]; then out_ref+=(--allow-unauthenticated); fi
     if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+    if [[ "${RESTORE_UNKNOWN_VERSION_OK}" -eq 1 ]]; then out_ref+=(--restore-even-if-version-unknown); fi
+}
+
+# A restore refused for the backup's version (see the restore script's message above): say where the new server stands.
+die_restore_version_refused() {
+    die "The restore was refused because of the backup's version (see the message above). State of this server: RivetIT is installed in ${APP_DIR} with its web server, an empty database '${DB_NAME}' and config.php; nothing from the backup was imported, and /setup is still open. If the backup is newer than this code: clone the beta branch (git clone --branch beta ${REPO_URL}) or a newer release into a new folder, remove ${APP_DIR}, and run that copy's deploy/install.sh with the same options (if ${APP_DIR} is a checkout you cloned yourself, update it and remove only ${APP_DIR}/config.php instead). If the version could not be read and you know the backup is not newer: remove ${APP_DIR}/config.php and run the installer again with --restore-even-if-version-unknown added."
 }
 
 run_app_restore() {
@@ -1516,14 +1529,20 @@ run_app_restore() {
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore_admin_zip.sh)..."
         local -a zip_restore_args=()
         build_zip_restore_args zip_restore_args
-        if ! "${SCRIPT_DIR}/restore_admin_zip.sh" "${zip_restore_args[@]}"; then
+        local rc=0
+        "${SCRIPT_DIR}/restore_admin_zip.sh" "${zip_restore_args[@]}" || rc=$?
+        [[ "${rc}" -ne "${RIVETIT_EXIT_VERSION}" ]] || die_restore_version_refused
+        if [[ "${rc}" -ne 0 ]]; then
             die "deploy/restore_admin_zip.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore_admin_zip.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused for lacking a passphrase, that specific backup had one set when it was taken - re-run with --restore-passphrase-file=<path>. If it refused over the zip signature (older zip, or an install with an empty settings key), re-run restore_admin_zip.sh with --allow-unsigned (only after verifying where the zip came from) or --settings-key-file=<path>."
         fi
     else
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore.sh)..."
         local -a tar_restore_args=()
         build_tar_restore_args tar_restore_args
-        if ! "${SCRIPT_DIR}/restore.sh" "${tar_restore_args[@]}"; then
+        local rc=0
+        "${SCRIPT_DIR}/restore.sh" "${tar_restore_args[@]}" || rc=$?
+        [[ "${rc}" -ne "${RIVETIT_EXIT_VERSION}" ]] || die_restore_version_refused
+        if [[ "${rc}" -ne 0 ]]; then
             die "deploy/restore.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused because the archive is in the old unauthenticated format, re-run restore.sh with --allow-unauthenticated."
         fi
     fi

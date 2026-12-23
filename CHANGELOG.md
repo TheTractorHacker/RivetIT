@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 - **Backup and restore: stricter file handling.** A linked `backups/` folder is refused before anything is written (use a bind mount, or `--dest`). A backup without `uploads/` now shows as a problem in the off-site status and fails the restore drill. A restore stops before anything changes when the web server account cannot read something in `uploads/`. A database-only restore goes on when its safety backup ends with exit code 7. The `.htaccess` guard files stay in place while a command-line restore replaces `uploads/`.
+- **Debug page, Database Structure Comparison:** it compares with the schema of this release. It compared with `db.sql`, the old starting snapshot setup updates from, and so listed about 200 differences on a correct database.
 - **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
 - **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says what to keep until it can be repaired. If you have ever retired a key, look at that page after updating.
 - **Encryption keys:** new server tool `deploy/keys.sh` creates, adds, activates and retires keys without running application code as root. It keeps a copy of the previous file, puts it back if the app can no longer open a stored secret, and prints no key.

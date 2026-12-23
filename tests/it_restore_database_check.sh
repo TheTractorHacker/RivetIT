@@ -154,8 +154,8 @@ mkdir -p "$W/z"; echo 'CREATE TABLE `keep` (`v` int);' > "$W/z/db.sql"
 php -r '$z = new ZipArchive(); $z->open($argv[1], ZipArchive::CREATE); $z->addFromString("a.txt", "x"); $z->close(); $z = new ZipArchive(); $z->open($argv[2], ZipArchive::CREATE); $z->addFile($argv[3], "db.sql"); $z->addFile($argv[1], "uploads.zip"); $z->close();' -- "$W/z/uploads.zip" "$W/z/b.zip" "$W/z/db.sql"
 rm -f "$W/jar"; T="$(token restore)"
 wiz() { "${C[@]}" -F setup_csrf="$T" -F restore=1 -F backup_zip=@"$W/z/b.zip" "$@" "http://127.0.0.1:$PORT/setup/index.php"; }
-page="$(wiz)"; [[ "$page" == *"not this application"*keep* && "$(state)" == "$before" ]] && ok "the wizard restore stops before anything is dropped" || bad "wizard: $(echo "$page" | head -c 300)"
-page="$(wiz -F confirm_database=own_scratch)"; [[ "$page" != *"Nothing was restored: the database"* && -n "$page$T" ]] && ok "the wizard restore goes on when the name is typed" || bad "wizard named: $(echo "$page" | head -c 300)"
+page="$(wiz -F restore_even_if_version_unknown=1)"; [[ "$page" == *"not this application"*keep* && "$(state)" == "$before" ]] && ok "the wizard restore stops before anything is dropped" || bad "wizard: $(echo "$page" | head -c 300)"
+page="$(wiz -F restore_even_if_version_unknown=1 -F confirm_database=own_scratch)"; [[ "$page" != *"Nothing was restored: the database"* && -n "$page$T" ]] && ok "the wizard restore goes on when the name is typed" || bad "wizard named: $(echo "$page" | head -c 300)"
 
 # The database step on a server whose PHP still holds an earlier config.php (opcache, as PHP-FPM keeps one; here kept longer than the default 2 s
 # so the test does not depend on timing): setup must read the file it has just written, or the database is marked for the install that file named.

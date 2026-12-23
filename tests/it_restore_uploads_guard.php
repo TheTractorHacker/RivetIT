@@ -39,9 +39,9 @@ $z = new ZipArchive(); $z->open("$tmp/bad.zip", ZipArchive::CREATE); $z->addFrom
 $z = new ZipArchive(); $z->open("$tmp/bad.zip"); $r = extractUploadsZipWithValidationReport($z, "$tmp/staged2", ['skip_runnable' => true, 'quarantine' => "$tmp/q0"]); $z->close();
 $ok('a path traversal fails the whole archive', !$r['ok'] && !file_exists("$tmp/staged2/ok.txt"));
 
-file_put_contents("$tmp/man.json", '{"settings_enc_key":"ab"}'); file_put_contents("$tmp/pass", 'correct horse battery staple 1');
+file_put_contents("$tmp/man.json", '{"schema_version":2,"db_name":"d","installation_id":"i","backup_timestamp":"20260101000000","settings_enc_key":"ab"}'); file_put_contents("$tmp/pass", 'correct horse battery staple 1');
 exec('openssl enc -aes-256-cbc -pbkdf2 -salt -in ' . escapeshellarg("$tmp/man.json") . ' -out ' . escapeshellarg("$tmp/man.enc") . ' -pass file:' . escapeshellarg("$tmp/pass"));
-$ok('the manifest opens with the backup passphrase only', setupManifestOpens("$tmp/man.enc", 'correct horse battery staple 1') && !setupManifestOpens("$tmp/man.enc", 'wrong') && !setupManifestOpens("$tmp/man.enc", ''));
+$ok('the manifest opens with the backup passphrase only', setupManifestOpens("$tmp/man.enc", 'correct horse battery staple 1') && !setupManifestOpens(__DIR__ . '/fixtures/manifest_wrong_passphrase/manifest.enc', file_get_contents(__DIR__ . '/fixtures/manifest_wrong_passphrase/wrong')) && !setupManifestOpens("$tmp/man.enc", ''));
 $index = file_get_contents("$root/setup/index.php");
 $ok('the wizard checks it before it drops anything', strpos($index, 'setupManifestOpens(') !== false && strpos($index, 'setupManifestOpens(') < strpos($index, 'SELECT CONCAT(\'DROP '));
 // the promise, both ways. Every extension the app itself accepts (read from its own allow-lists) comes back in place, byte for byte, whatever the file holds
