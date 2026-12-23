@@ -1341,7 +1341,7 @@ if (!function_exists('setupUploadsTargetProblem')) {
             $link = lstat($uploadDir);
             if ($link['uid'] !== $linkOwner || $real === false || !is_dir($real) || fileowner($real) !== $me
                 || str_starts_with(realpath(dirname($uploadDir)) . '/', rtrim($real, '/') . '/')) {
-                return 'uploads is a link that cannot be used: the link must belong to root (chown -h root:root on it) and lead to a folder of the web server account that does not hold the app';
+                return 'uploads is a link that cannot be used: the link must belong to root and lead to a folder of the web server account that does not hold the app. Look where it points first (readlink -f on the link); only if that is the folder you meant, run chown -h root:root on the link';
             }
         }
         if (!is_dir($uploadDir)) {

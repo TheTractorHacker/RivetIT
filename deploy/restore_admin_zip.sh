@@ -771,6 +771,7 @@ main() {
     fi
 
     rivetit_report_skipped_uploads
+    rivetit_report_kept_htaccess "${APP_DIR}"
     [[ -z "${OBJECT_PROBLEMS}" ]] \
         || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
