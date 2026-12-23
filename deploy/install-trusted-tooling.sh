@@ -48,6 +48,11 @@ for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPO
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 # Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
 [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
+# --fix-git-perms was removed: a .git that another account could write is not repaired in place. Nothing is sourced or changed.
+if [[ "${FIX_GIT}" -eq 1 ]]; then
+    echo "--fix-git-perms no longer changes anything. See docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"." >&2
+    exit 1
+fi
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
 # The helper library is this installer's OWN (the directory it was started from), never ${SRC}/lib: root must not source a library out
@@ -165,19 +170,15 @@ else
     rivetit_record_web_user "${WEB_USER}" "${DEST}" || exit 1
 fi
 # The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
-# This always PRINTS what would change; it changes it only with --fix-git-perms (and only when run as root).
+# This only reports. What another account could write may hold planted settings, so there is no repair in place.
 APP="${APP_ARG:-$(dirname "${SRC}")}"
 if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
     mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
-    if [[ "${#BADGIT[@]}" -gt 0 ]]; then
-        echo "Git guard: ${#BADGIT[@]}+ entries under ${APP}/.git are not owned by '${GOWNER}' or are group/other-writable (Update App and update.sh will refuse)."
-        echo "  Would run: chown -R -h ${GOWNER} '${APP}/.git' && find -P '${APP}/.git' ! -type l -exec chmod go-w {} +"
-        if [[ "${FIX_GIT}" -eq 1 && "${EUID}" -eq 0 ]]; then
-            chown -R -h "${GOWNER}" "${APP}/.git" && find -P "${APP}/.git" ! -type l -exec chmod go-w {} + && echo "  Done."
-        else
-            echo "  Not changed. Re-run as root with --fix-git-perms to apply it."
-        fi
+    if [[ -L "${APP}/.git" || -L "${APP}/.git/config" || "${#BADGIT[@]}" -gt 0 ]]; then
+        echo "Git guard: ${APP}/.git is a link, holds entries not owned by '${GOWNER}', or is group/other-writable (Update App and update.sh will refuse)."
+        echo "  Another account could have changed this code. Do not run git there. Make a backup, set up a fresh installation from the official"
+        echo "  address and restore the backup there: docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
     else
         echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
     fi

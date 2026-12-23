@@ -364,6 +364,8 @@ that mark as a database comment). Otherwise they ask you to type its name, or ta
 databases are never accepted. Setup writes only into an empty database. A server without database comments (MySQL) asks each time, and
 so does a database that also holds tables of something else (they are named; it is never marked).
 
+The mark is a safeguard against mistakes, not a security boundary: whoever holds the app's database account (the web user) can set it.
+
 The mark cannot tell a copy from the original: a copied server (same `config.php`, so the same installation id and database name) that
 still points at the original's database passes without a question. The restore prints the database name and host before it starts:
 check them. The RMM PostgreSQL database is not checked in this way.
@@ -556,9 +558,8 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
-> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
-> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
-> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
@@ -670,3 +671,14 @@ regardless of anything else in that document:
    be force-required per user from the user administration screens (`user_config_force_mfa`). None of
    this is turned on by default for the account `scripts/setup_cli.php` creates; do it as one of the
    first things after logging in for the first time.
+
+## Keeping the root-owned tools in step with the app
+
+`sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=<app folder> --channel=production|beta` (once per server;
+new installs do it themselves). A root timer then refreshes `/usr/local/lib/rivetit` within about 15 minutes of an app update. It fetches
+from `https://github.com/TheTractorHacker/RivetIT` only; from the app it takes just the commit id, asked as the web user, and installs it only
+if it is on the chosen channel there and newer than what is installed. `--status` shows the state, `--disable` switches it off; changing
+the channel is `--enable` again.
+
+**This makes the GitHub repository part of the server's security**: whoever can push to the channel branch can run code as root on the
+server. Keep two-factor sign-in on the GitHub account and protect the `production` and `beta` branches.

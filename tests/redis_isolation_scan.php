@@ -17,7 +17,8 @@ $ok = static function (bool $c, string $m) use (&$f): void { echo ($c ? 'PASS  '
 
 // The allow-list: helpers/mocks that are only ever loaded BY a test or run inside a server a test starts, the fixtures and the QA harness.
 // Nothing else is exempt.
-$exemptDirs = ['/tests/support/', '/tests/mock/', '/tests/qa/', '/tests/fixtures/'];
+// tests/drill/ runs only on a throwaway GitHub runner as root, against the server it has just installed (with that server's own Redis).
+$exemptDirs = ['/tests/support/', '/tests/mock/', '/tests/qa/', '/tests/fixtures/', '/tests/drill/'];
 $comment = '(?:\s*(?:/\*.*?\*/|//[^\n]*\n|#(?!\[)[^\n]*\n))*\s*';
 $first = '~\A(?:#![^\n]*\n)?<\?php' . $comment . '(?:declare\s*\([^)]*\)\s*;' . $comment . ')?(?:namespace\s+[\w\\\\]+\s*;' . $comment . ')?require(?:_once)?\s+[^;]*support/test_bootstrap\.php[\'"]\s*;~s';
 $phpCount = 0; $shCount = 0; $jsCount = 0;

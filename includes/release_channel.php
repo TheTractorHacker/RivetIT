@@ -96,12 +96,17 @@ const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcom
     . '|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)'
     . '|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$/';
 
+function releaseGitRepairHint(string $dir): string
+{
+    // Never "change the owner or permissions": another account may already have written to it.
+    return 'Do not change its owner or permissions by hand. See "When an update refuses the .git folder" in docs/DEPLOYMENT.md.';
+}
+
 /**
  * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
  * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
  * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
- * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: the fix for a refused repository is the host step
- * `chmod -R go-w .git` (deploy/README.md).
+ * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: what to do with a refused repository is in docs/DEPLOYMENT.md.
  */
 function releaseGitRepoGuard(string $dir): ?string
 {
@@ -116,10 +121,10 @@ function releaseGitRepoGuard(string $dir): ?string
             return "$path is a symlink or not a " . ($isDir ? 'directory' : 'regular file');
         }
         if ($uid !== null && $st['uid'] !== $uid) {
-            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). Fix on the host: sudo chown -R <the update user> " . escapeshellarg($git);
+            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). " . releaseGitRepairHint($dir);
         }
         if (($st['mode'] & 0022) !== 0) {
-            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. Fix on the host: sudo chmod -R go-w %s && sudo chown -R <the update user> %s (or run deploy/install-trusted-tooling.sh --fix-git-perms)', $path, $st['mode'] & 07777, escapeshellarg($git), escapeshellarg($git));
+            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. ', $path, $st['mode'] & 07777) . releaseGitRepairHint($dir);
         }
     }
     $out = [];

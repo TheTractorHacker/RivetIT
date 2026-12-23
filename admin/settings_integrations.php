@@ -457,8 +457,9 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         </div>
         <div class="card-body">
             <p class="text-muted small mb-3">
-                Records CPU, memory, disk and network history for RMM-linked assets and draws it on the
-                <strong>Performance</strong> tab of each asset. Turning this off stops collection from connected
+                Records CPU, memory, disk and network history from devices running the built-in agent and draws it on the
+                <strong>Performance</strong> tab of each asset. For devices managed by Tactical RMM only uptime and pending
+                restart are recorded. Turning this off stops collection from connected
                 RMMs; devices running the built-in agent keep reporting, and old samples are still summarized and
                 removed. Collection runs from <span class="text-monospace">cron/metrics_collect.php</span>; if that
                 cron entry is not installed, nothing is collected from connected RMMs.

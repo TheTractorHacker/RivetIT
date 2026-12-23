@@ -54,6 +54,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 LOG_FILE="/var/log/itflow-backup.log"
 
@@ -338,10 +339,11 @@ do_backup() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 
     # The rewrite turns DEFINER=`user`@`host` in view/trigger/routine headers into CURRENT_USER, so the dump imports under any account.
-    if ! mysqldump --defaults-extra-file="${defaults_file}" \
+    if ! mysqldump --defaults-file="${defaults_file}" \
         --single-transaction --quick --routines --triggers \
         "${DB_NAME}" | php -d memory_limit=1G "${SCRIPT_DIR}/lib/sql_restore.php" rewrite > "${sql_file}"; then
         die "mysqldump failed for database '${DB_NAME}'. No encrypted backup was produced this run; the (600, root-only) partial dump will be shredded on exit."
@@ -353,7 +355,7 @@ EOF
     # the restore. Run it now; the verdict is a warning (the backup is still written: it is the only copy of the data), not a failure.
     if command_exists "${PHP_BIN:-php}" && [[ -f "${SCRIPT_DIR}/lib/sql_dump_filter.php" ]]; then
         local filter_ver filter_out filter_rc=0
-        filter_ver="$(mysql --defaults-extra-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        filter_ver="$(mysql --defaults-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
         # IT-RT13: with the restore's own context (schemas, DEFINER / privileges of the account, binary-log gate), not a bare run of the filter; when that helper cannot
         # get its context (the server is unreachable for it) it exits 71 / 72 and the bare run below is the fallback, so the check never gets weaker than before
         filter_out="$(rivetit_backup_dump_check "${defaults_file}" "${sql_file}" "${DB_NAME}" "${PHP_BIN:-php}")" || filter_rc=$?

@@ -9,6 +9,7 @@ if ($unfinished !== '' && !empty($session_is_admin)) {
 }
 
 require_once "includes/inc_all_admin.php";
+require_once "../includes/rmm_bootstrap.php";
 
 require_once "../includes/database_version.php";
 require_once "../includes/update_checks.php";
@@ -431,15 +432,13 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         <strong>Server step required after this update.</strong> The backup, restore-drill and update tooling now runs from a root-owned
         copy, and it refuses to run from the web folder. After updating, an administrator must run these once on the server
         (they cannot be done from this page):
-        <pre class="mb-0 mt-2"><code>sudo bash <?= htmlspecialchars($app_deploy, ENT_QUOTES) ?>/install-trusted-tooling.sh --web-user=<?= htmlspecialchars(function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data', ENT_QUOTES) ?> --repoint-units
-sudo systemctl daemon-reload</code></pre>
-        (the full path above is this install's own deploy folder and the account is the one PHP-FPM runs as; run it from a checkout you trust, then run the tools from
-        <code>/usr/local/lib/rivetit/deploy/</code>)
+        <pre class="mb-0 mt-2"><code><?= htmlspecialchars(trustedToolingCommands(function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data', dirname(__DIR__)), ENT_QUOTES) ?></code></pre>
+        (as root; take the commit id of this release from the release page on GitHub, not from this server)
         Until then the nightly backup fails and Administration &gt; Backup shows it as failed. See deploy/README.md.
     </div>
     <?php } ?>
 
-    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__)) ?>
+    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__), '/usr/local/lib/rivetit/deploy', trustedToolingNeedsPostgres($mysqli)) ?>
 
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">

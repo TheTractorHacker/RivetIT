@@ -137,6 +137,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 # shellcheck source=./lib/restore_guard.sh
 source "${SCRIPT_DIR}/lib/restore_guard.sh"
 
@@ -603,6 +604,7 @@ restore_defaults_file() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 }
 
@@ -742,6 +744,7 @@ main() {
     # the passphrase-opened manifest, then this target's own).
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
     # Every check comes before the first change.
+    [[ ! -f "${EXTRACT_DIR}/rmm-postgres.dump" ]] || rivetit_require_postgres_restore
     rivetit_work_dir
     rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${RIVETIT_WORK_DIR}"
     prepare_uploads
@@ -760,6 +763,8 @@ main() {
     else
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
+
+    [[ ! -f "${EXTRACT_DIR}/rmm-postgres.dump" ]] || rivetit_restore_postgres "${EXTRACT_DIR}/rmm-postgres.dump"
 
     if [[ "${ADMIN_AUTH_VERIFIED}" -eq 1 ]]; then
         recover_master_key_via_admin

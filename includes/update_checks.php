@@ -6,7 +6,7 @@
  *
  * Each check is ['id', 'title', 'status' => ok|warn|fail|info, 'detail' => what was found, 'fix' => plain-English next step ('' when fine)].
  * The usual shared setup: the web server user (www-data) runs git against a checkout owned by the person who administers the server,
- * so the checkout needs a shared group (git config core.sharedRepository group, g+w and setgid on the folders) and a safe.directory entry.
+ * so a checkout the web user cannot write is updated from the command line instead.
  */
 
 require_once __DIR__ . '/release_channel.php';
@@ -71,7 +71,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     $text = trim(implode(' ', $out));
     if ($code !== 0 && stripos($text, 'dubious ownership') !== false) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git refuses to work here because the folder is owned by a different user than ' . $user . '.',
-            'The update checks name this folder as safe themselves, so this is not a safe.directory problem: ' . $dir . '/.git and ' . $dir . '/.git/config must be owned by ' . $user . ' and not writable by group or others. As root run: chown -R ' . $user . ' ' . escapeshellarg($dir . '/.git') . ' && chmod -R go-w ' . escapeshellarg($dir . '/.git') . '  (see deploy/README.md).');
+            'The update checks name this folder as safe themselves, so this is not a safe.directory problem: ' . $dir . '/.git and ' . $dir . '/.git/config must be owned by ' . $user . ' and not writable by group or others. See "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } elseif ($code !== 0) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git could not read the repository: ' . substr($text, 0, 200), 'Check that ' . $user . ' can read the .git folder (ls -ld ' . $dir . '/.git).');
     } else {
@@ -95,7 +95,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         $owner = function_exists('posix_getpwuid') ? (posix_getpwuid((int) fileowner($git))['name'] ?? '?') : '?';
         $group = function_exists('posix_getgrgid') ? (posix_getgrgid((int) filegroup($git))['name'] ?? '?') : '?';
         $add('gitwrite', 'The web user can write to .git', 'fail', $user . ' cannot write to: ' . implode(', ', array_slice($unwritable, 0, 5)) . ' (owner ' . $owner . ', group ' . $group . '). Fetching and updating will fail.',
-            'Give a shared group write access, as root: chgrp -R ' . $group . ' ' . $dir . '/.git && chmod -R g+rwX ' . $dir . '/.git && find ' . $dir . '/.git -type d -exec chmod g+s {} + && git -C ' . $dir . ' config core.sharedRepository group   (and add ' . $user . ' to that group).');
+            'Update from the command line instead: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } else {
         $add('gitwrite', 'The web user can write to .git', 'ok', $user . ' can write to the repository.');
     }
@@ -109,7 +109,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     }
     if ($locked) {
         $add('treewrite', 'The web user can write to the app files', 'fail', $user . ' cannot write to: ' . implode(', ', $locked) . '. Update App would stop partway.',
-            'Make the app files writable for the shared group, as root: chmod -R g+rwX ' . $dir . ' (the group must include ' . $user . ').');
+            'Update from the command line instead: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } else {
         $add('treewrite', 'The web user can write to the app files', 'ok', 'The app folder and the files a release replaces are writable.');
     }
@@ -244,11 +244,42 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
 }
 
 /**
+ * What an administrator runs (in a root shell) to install or refresh the root-owned tools and point the backup units at them. Nothing in it is
+ * run from this web folder, and the commit id is the one the operator reads on the release page.
+ */
+function trustedToolingCommands(string $webUser, string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+{
+    $app = escapeshellarg($appDir);
+    if (is_file("$copy/update.sh")) {
+        return "$copy/update.sh --app-dir=$app --refresh-tooling --trust-commit=<commit id from the release page>\n"
+            . "$copy/install-trusted-tooling.sh --repoint-units\nsystemctl daemon-reload";
+    }
+
+    return "d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && git -C \"\$d\" checkout -q <commit id from the release page>\n"
+        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload";
+}
+
+/**
  * HTML warning while the root-owned copy of deploy/ (deploy/install-trusted-tooling.sh) differs from the app's own: updating the app does not
  * refresh it, so the restore tool in it stays old. '' when there is no copy or it matches; a copy this user cannot read is one to check.
  */
-function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy', bool $postgres = false): string
 {
+    // The RMM PostgreSQL scripts sit next to deploy/ in the root-owned folder; without them a PostgreSQL install makes no backup at all.
+    $rmm = '';
+    if ($postgres && (file_exists($copy) || file_exists(dirname($copy)))) {
+        foreach (['rmm-postgres-backup.sh', 'rmm-postgres-restore.sh'] as $name) {
+            $installed = dirname($copy) . "/rmm/$name";
+            $shipped = "$dir/vendor/rivet/rivet-core/scripts/$name";
+            if (!is_file($installed) || (is_file($shipped) && hash_file('sha256', $shipped) !== @hash_file('sha256', $installed))) {
+                $command = 'sudo ' . $copy . '/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>';
+                $rmm = '<div class="alert alert-danger">The PostgreSQL scripts in the root-owned tools are missing or older than the app. Until they are installed, the backup taken by update.sh before an update, a restore run as root, and backups run by root timers fail. Backups made by the app (Admin &gt; Backup and its schedule) are not affected. '
+                    . 'Take the commit id from the RivetCore release page and run: <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+                break;
+            }
+        }
+    }
+
     if (!file_exists($copy) && !file_exists(dirname($copy))) {
         return '';
     }
@@ -257,14 +288,70 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
         $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
             static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
         if (!$old) {
-            return '';
+            return $rmm;
         }
         $text = 'The restore tool on this server is older than the app. Take the commit id of this release from the release page on GitHub (not from this server) and run:';
     } elseif (is_readable(dirname($copy)) && !file_exists($copy)) {
-        return '';
+        return $rmm;
+    }
+    // With deploy/auto-refresh-tooling.sh on, the copy follows the app by itself: say so, and warn only when that does not work.
+    $auto = trustedToolingAutoStatus(dirname($copy));
+    if ($auto !== null) {
+        $stale = time() - $auto['checked'] > 86400;
+        if (!$stale && $auto['state'] === 'ahead') {
+            return $rmm;   // the app was rolled back; the newer tools stay
+        }
+        if (!$stale && ($auto['state'] === 'ok' || time() - $auto['since'] < 86400)) {
+            return $rmm . '<div class="alert alert-info">The restore tools on this server refresh by themselves, within about 15 minutes of an update.</div>';
+        }
+        $why = $stale ? 'The automatic refresh has not run for more than a day (systemctl status rivetit-tooling-refresh.timer).' : $auto['detail'];
+
+        return $rmm . '<div class="alert alert-warning">The restore tools on this server are older than the app and their automatic refresh is failing: '
+            . htmlspecialchars($why, ENT_QUOTES, 'UTF-8') . '</div>';
+    }
+    if (is_file("$copy/auto-refresh-tooling.sh")) {
+        // the installed copy can do it: one command, once, and no commit ids again
+        $enable = 'sudo ' . $copy . '/auto-refresh-tooling.sh --enable --app-dir=' . escapeshellarg($dir) . ' --channel=' . trustedToolingChannel($dir);
+
+        return $rmm . '<div class="alert alert-warning">The restore tool on this server is older than the app. To have it refresh by itself from GitHub after every update, run once: <code>'
+            . htmlspecialchars($enable, ENT_QUOTES, 'UTF-8') . '</code></div>';
     }
     // Only the root-owned copy is run, and the operator brings the commit id: nothing this page could be changed to say is executed.
     $command = 'sudo ' . $copy . '/update.sh --app-dir=' . escapeshellarg($dir) . ' --refresh-tooling --trust-commit=<commit id from the release page>';
 
-    return '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+    return $rmm . '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+}
+
+/**
+ * What deploy/auto-refresh-tooling.sh last wrote, or null when it is off or never ran.
+ *
+ * @return array{state:string,since:int,checked:int,detail:string}|null
+ */
+function trustedToolingAutoStatus(string $toolDir): ?array
+{
+    $raw = is_readable("$toolDir/refresh.status") ? (string) file_get_contents("$toolDir/refresh.status", false, null, 0, 4000) : '';
+    if (preg_match('/^state=(ok|ahead|failed)\nsince=(\d+)\nchecked=(\d+)\ndetail=([^\n]*)$/m', $raw, $m) !== 1) {
+        return null;
+    }
+
+    return ['state' => $m[1], 'since' => (int) $m[2], 'checked' => (int) $m[3], 'detail' => $m[4]];
+}
+
+/** The channel the checkout is on, read from .git/HEAD: only to fill in the command shown above. */
+function trustedToolingChannel(string $dir): string
+{
+    return trim((string) @file_get_contents("$dir/.git/HEAD")) === 'ref: refs/heads/beta' ? 'beta' : 'production';
+}
+
+/** Whether the RMM data store is PostgreSQL; false when that cannot be read. */
+function trustedToolingNeedsPostgres(?mysqli $mysqli): bool
+{
+    if ($mysqli === null || !function_exists('rivetRmmModule')) {
+        return false;
+    }
+    try {
+        return rivetRmmModule($mysqli)->settings()->dataStore() === \RivetCore\Rmm\Store\RmmDataStoreKind::POSTGRES;
+    } catch (\Throwable $e) {
+        return false;
+    }
 }

@@ -58,6 +58,7 @@ if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETI
 fi
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 LOG_FILE="/var/log/itflow-update.log"
 
@@ -84,6 +85,12 @@ ensure_trusted_tooling() {
         bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
             || die "install-trusted-tooling.sh --repoint-units failed; run it by hand before the next backup."
     fi
+    # Anything else that still runs a tool from the web folder (a unit under another name, a crontab line) is named, not changed.
+    local left
+    left="$(grep -lsF -- "${APP_DIR%/}/deploy/" "${RIVETIT_UNIT_DIR}"/*.service /etc/cron.d/* /etc/crontab /var/spool/cron/crontabs/root 2>/dev/null || true)"
+    if [[ -n "${left}" ]]; then
+        warn "These still run a script from the web folder as root; point them at ${RIVETIT_TRUSTED_DIR}/deploy/ instead: ${left//$'\n'/ }"
+    fi
     # IT-RT20: idempotent unit repair on every update (sandbox state-directory drop-in from IT-RT18/19 units, off-site ReadWritePaths drop-in, daemon-reload).
     # --units-only copies nothing: it only edits unit drop-ins, so running it from this (root-owned) script directory is safe.
     bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
@@ -93,6 +100,24 @@ ensure_trusted_tooling() {
 # refresh_trusted_copy(): replace the root-owned copy of deploy/ with deploy/ of the commit the operator typed (--trust-commit), extracted from
 # the repository's object database (rivetit_extract_deploy_from_commit); the installer that then runs is that commit's own, not the working
 # tree's. Without --trust-commit nothing is copied: the copy may be older than the code just pulled, and the operator is told how to refresh it.
+# refresh_rmm_scripts CORE_REF: the RMM PostgreSQL scripts are part of the root-owned tools. Needed when the data store is PostgreSQL (or
+# when a copy is already installed); taken from the RivetCore commit the trusted release names. Never silent when it cannot.
+RMM_REFRESH_FAILED=0
+refresh_rmm_scripts() {
+    local ref="$1" env_out="" env_rc=0
+    env_out="$(as_app_user "${APP_DIR}" php "${RIVETIT_TRUSTED_DIR}/deploy/lib/pg_dump_env.php" "${APP_DIR}" 2>/dev/null)" || env_rc=$?
+    if [[ -z "${env_out}" && ! -d "${RIVETIT_TRUSTED_DIR}/rmm" ]]; then
+        [[ ${env_rc} -eq 0 ]] || warn "Could not tell whether the RMM data store is PostgreSQL. If it is, also run: ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --dest=${RIVETIT_TRUSTED_DIR} --app-dir=${APP_DIR} --rmm-from-ref=${ref:-<RivetCore commit of this release>}"
+        return 0
+    fi
+    if [[ "${ref}" =~ ^[0-9a-f]{40}$ ]] && bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --app-dir="${APP_DIR}" --rmm-from-ref="${ref}" --yes; then
+        return 0
+    fi
+    [[ -z "${env_out}" ]] || RMM_REFRESH_FAILED=1
+    warn "The RMM PostgreSQL scripts were NOT brought up to date. Without them, deploy/backup.sh (the pre-update backup and any root timer) and restores run as root fail; backups made by the app are not affected. Run as root:"
+    warn "  ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --dest=${RIVETIT_TRUSTED_DIR} --app-dir=${APP_DIR} --rmm-from-ref=${ref:-<RivetCore commit of this release>}"
+}
+
 refresh_trusted_copy() {
     local stage rc=0 head=""
     if [[ -z "${TRUST_COMMIT}" ]]; then
@@ -108,8 +133,18 @@ refresh_trusted_copy() {
     fi
     local -a inst_args=(--src="${stage}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" --app-dir="${APP_DIR}")
     [[ -n "${WEB_USER_ARG}" ]] && inst_args+=(--web-user="${WEB_USER_ARG}")
+    local core_ref=""
+    [[ ! -f "${stage}/composer.lock" ]] || core_ref="$(python3 -I -c 'import json,sys
+for p in json.load(open(sys.argv[1]))["packages"]:
+    if p["name"] == "rivet/rivet-core": print(p["source"]["reference"])' "${stage}/composer.lock" 2>/dev/null || true)"
     bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
     rm -rf "${stage}"
+    [[ "${rc}" -ne 0 ]] || refresh_rmm_scripts "${core_ref}"
+    # The record the automatic refresh goes by: it then never steps back behind a copy refreshed by hand.
+    if [[ "${rc}" -eq 0 ]]; then
+        printf '%s\n' "${TRUST_COMMIT}" > "${RIVETIT_TRUSTED_DIR}/refresh.state" && chmod 0644 "${RIVETIT_TRUSTED_DIR}/refresh.state"
+        : > "${RIVETIT_TRUSTED_DIR}/refresh.done"
+    fi
     # IT-RT21: repair the units with the NEW installer in this same run (ensure_trusted_tooling above ran the old script of this process).
     if [[ "${rc}" -eq 0 ]]; then
         bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
@@ -280,6 +315,57 @@ determine_owner() {
     OWNER="$(stat -c '%U' "${APP_DIR}/scripts/update_cli.php")"
     [[ -n "${OWNER}" ]] || die "Could not determine the owner of ${APP_DIR}/scripts/update_cli.php via stat."
     info "scripts/update_cli.php is owned by '${OWNER}'; running update_cli.php and composer as that user (sudo -u ${OWNER})."
+    require_owner_code_protected "${APP_DIR}" "${OWNER}"
+}
+
+# update_cli.php loads config.php and code from the app folder. Run as root or as a sudo-capable account, whoever else can change one of
+# those files would act with that account's rights, so then the folders it loads code from, and everything in them, must belong to root or the
+# owner, be writable by no one else and hold no link (composer's own links in vendor/bin apart). Folders the app writes to (uploads, backups,
+# the audit anchor in config/) are not code. The usual install (everything owned by the unprivileged web user) is not affected.
+require_owner_code_protected() {
+    local app="$1" owner="$2" hit="" odd="" d
+    if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
+    local -a foreign=( '!' -user root '!' -user "${owner}" )
+    local -a linked=( -type l '!' -path '*/vendor/bin/*' )
+    local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
+    local -a alien=( '(' '(' "${foreign[@]}" ')' -o '(' "${linked[@]}" ')' ')' -print -quit )   # what no permission change can put right
+    local parent; parent="$(dirname -- "${app}")"
+    hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
+    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
+    local -a dirs=()
+    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD; do
+        [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
+    done
+    local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
+    # the app folder itself and the PHP and composer files at the top; config/ (not a link, its PHP files); then all of the code folders
+    _owner_scan() {   # _owner_scan <test array name>: the first hit, or nothing
+        local -n test="$1"
+        local out=""
+        out="$(find "${app}" "${top[@]}" "${test[@]}")" || return 1
+        [[ -n "${out}" || ! -L "${app}/config" ]] || out="${app}/config"
+        [[ -n "${out}" || ! -d "${app}/config" ]] || out="$(find "${app}/config" -name '*.php' "${test[@]}")" || return 1
+        [[ -n "${out}" || ${#dirs[@]} -eq 0 ]] || out="$(find "${dirs[@]}" "${test[@]}")" || return 1
+        printf '%s' "${out}"
+    }
+    hit="$(_owner_scan bad)" || die "Refusing to update: could not check the code in ${app}."
+    [[ -n "${hit}" ]] || return 0
+    local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
+    odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
+    if [[ -n "${odd}" ]]; then
+        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
+    fi
+    # What another account could write inside .git is not repaired in place: it may hold planted settings.
+    local -a code=() gitdirs=()
+    for d in "${dirs[@]}"; do if [[ "${d}" == "${app}/.git/"* ]]; then gitdirs+=("${d}"); else code+=("${d}"); fi; done
+    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm /022 -print -quit)" ]]; then
+        die "${why} Do not run git there or change its permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
+    fi
+    # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
+    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +" pre=""
+    [[ ${#code[@]} -eq 0 ]] || pre="sudo find $(printf '%q ' "${code[@]}")-xdev ${fix} && "   # never a find without a folder
+    fix="${pre}sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
+    [[ ! -d "${app}/config" ]] || fix+=" && sudo find $(printf '%q' "${app}/config") -xdev -name '*.php' '!' -type l -perm /022 -exec chmod go-w '{}' +"
+    die "${why} Only permissions are wrong in the code; this puts them right: ${fix}"
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
@@ -299,6 +385,7 @@ GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|
 # Reads the config as a plain file: no git runs.
 git_repo_guard() {
     local app="$1" owner="$2" p t u m key line
+    local repair="Do not change its owner or permissions by hand. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     for p in "${app}/.git" "${app}/.git/config"; do
         [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
         [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."
@@ -306,9 +393,9 @@ git_repo_guard() {
         if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
         else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
         read -r u m < <(stat -c '%U %a' -- "${p}")
-        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. Fix: sudo chown -R ${owner} '${app}/.git'."
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. ${repair}"
         if (( (8#${m} & 8#022) != 0 )); then
-            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. Fix: sudo chmod -R go-w '${app}/.git' && sudo chown -R ${owner} '${app}/.git' (or: sudo deploy/install-trusted-tooling.sh --fix-git-perms --app-dir='${app}'). See deploy/README.md."
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. ${repair}"
         fi
     done
     while IFS= read -r line; do
@@ -457,10 +544,10 @@ apply_web_routes() {
         return 0
     fi
     if [[ -z "${domain}" || ! "${domain}" =~ ^[A-Za-z0-9.-]+$ ]]; then
-        warn "Web server routes: could not read this site's domain from ${APP_DIR}/config.php. When ready, review with: sudo ${APP_DIR}/deploy/apply-web-routes.sh --domain <your domain> --dry-run"
+        warn "Web server routes: could not read this site's domain from ${APP_DIR}/config.php. When ready, review with: sudo ${RIVETIT_TRUSTED_DIR}/deploy/apply-web-routes.sh --domain <your domain> --dry-run"
         return 0
     fi
-    cmd="sudo ${APP_DIR}/deploy/apply-web-routes.sh --domain ${domain} --dry-run"
+    cmd="sudo ${RIVETIT_TRUSTED_DIR}/deploy/apply-web-routes.sh --domain ${domain} --dry-run"
     # A root-owned copy (apply-web-routes.sh --install-root-copy) or a root-owned checkout may be run; a web-writable one may not.
     for cand in /usr/local/lib/rivetit "${APP_DIR}"; do
         untrusted=""
@@ -472,7 +559,7 @@ apply_web_routes() {
     if [[ "$(id -u)" -ne 0 || -z "${script}" ]]; then
         warn "Web server routes were NOT applied by this update (on purpose: ${untrusted:-not running as root}). A release may add routes; review and apply them with:"
         warn "    ${cmd}"
-        warn "  (then the --yes-diff-sha command it prints). To make this automatic-to-review, install a root-owned copy once: sudo ${APP_DIR}/deploy/apply-web-routes.sh --install-root-copy"
+        warn "  (then the --yes-diff-sha command it prints). To make this automatic-to-review, install a root-owned copy once, from a fresh download made by root: <clone>/deploy/apply-web-routes.sh --install-root-copy"
         return 0
     fi
     announce "Checking the web server routes with the root-owned tool (dry run, nothing is changed)."
@@ -496,6 +583,7 @@ main() {
         [[ -n "${TRUST_COMMIT}" ]] || die "--refresh-tooling needs --trust-commit=<40-character commit id>."
         refresh_trusted_copy || die "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; nothing was changed."
         success "Refreshed ${RIVETIT_TRUSTED_DIR}/deploy from commit ${TRUST_COMMIT}."
+        [[ "${RMM_REFRESH_FAILED}" -eq 0 ]] || die "The RMM PostgreSQL scripts are still missing (see above); the pre-update backup, root timers and restores run as root fail until the printed command has run."
         exit 0
     fi
     validate_args
