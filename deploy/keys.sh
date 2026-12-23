@@ -45,5 +45,5 @@ web=""
 if [[ "${EUID}" -eq 0 ]]; then
     web="$(rivetit_web_user "${APP}")" || die "No web user is recorded for this server (docs/DEPLOYMENT.md, \"Running the server tools as root\")."
 fi
-rivetit_tools_lock   # the tools are not swapped while this runs; python closes the handle for everything it starts
+rivetit_tools_lock   # the tools are not swapped while this runs; the tool hands the lock to nothing it starts
 python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keys_tool.py" --app-dir="${APP}" --web-user="${web}" ${REST[@]+"${REST[@]}"}
