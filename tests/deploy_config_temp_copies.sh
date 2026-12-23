@@ -48,7 +48,7 @@ fresh
 if [[ -n "$other" ]] && chgrp "$other" "$T/app/config.php" 2>/dev/null; then
     run "apply_settings_enc_key \"$T/app/config.php\" $HEX" >/dev/null
     [[ "$(stat -c %g "$T/app/config.php")" == "$other" ]] && ok "config.php keeps its group" || bad "group: $(stat -c %g "$T/app/config.php") != $other"
-else echo "note this account has one group: the group is not checked"; fi
+else echo "SKIP group check: this account has one group"; fi
 
 echo "-- setup code"
 fresh
@@ -105,5 +105,5 @@ if command -v nginx >/dev/null && command -v curl >/dev/null; then
         c="$(code /.config.php.Ab12Cd34) $(code /%2Econfig.php.Ab12Cd34)"
         [[ "$c" == "403 403" ]] && ok "nginx dot-file rule refuses the copy" || bad "nginx answers $c"
     else bad "throwaway nginx did not start: $(cat "$T/ng/err" 2>/dev/null)"; fi
-else echo "note no nginx or curl: the rule is not run"; fi
+else echo "SKIP nginx rule: no nginx or curl"; fi
 exit $fail
