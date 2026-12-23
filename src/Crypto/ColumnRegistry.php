@@ -15,6 +15,9 @@ use RivetCore\Crypto\KeyPurpose;
  */
 final class ColumnRegistry
 {
+    /** The same value as RIVET_AGENT_BUILD_CONTEXT in includes/rmm_agent_build.php (tests/crypto_registry_complete.php keeps them equal). */
+    private const AGENT_BUILD_CONTEXT = 'agent_build.github_token';
+
     /** @return list<ColumnSpec> */
     public static function all(): array
     {
@@ -87,6 +90,19 @@ final class ColumnRegistry
         // private key on the old key and retiring that key would make every ID token unsignable.
         $specs[] = new ColumnSpec('oidc_signing_keys', 'okey_kid', 'okey_private_enc', 'custom', false, false,
             static fn (string $id): string => SettingsCrypto::contextFor(\RivetCore\Crypto\KeyPurpose::SETTINGS, \ITFlow\Oidc\KeyStore::CONTEXT));
+        // The credential vault's data key, wrapped by the key file (VaultV3), under the context VaultKeyWrap::wrapForInstance() builds.
+        $specs[] = new ColumnSpec('settings', 'company_id', 'config_vault_dek_wrap', 'custom', false, true,
+            static fn (string $id): string => 'vault-dek|' . VaultV3::WRAP_CONTEXT);
+        $specs[] = new ColumnSpec('settings', 'company_id', 'config_lifecycle_okta_token');
+        // The agent build's GitHub token (includes/rmm_agent_build.php), sealed under its own context name (RIVET_AGENT_BUILD_CONTEXT there).
+        $specs[] = new ColumnSpec('endpoint_agent_build', 'id', 'gh_token', 'custom', false, true,
+            static fn (string $id): string => SettingsCrypto::contextFor(KeyPurpose::SETTINGS, self::AGENT_BUILD_CONTEXT));
+        // RivetCore's security integrations seal their secrets per connection (SecurityIntegrationStore::context()).
+        $specs[] = new ColumnSpec('security_integration', 'client_id', 'secrets_enc', 'custom', false, true, static function (string $id): string {
+            [$client, $provider] = json_decode($id, true);
+
+            return \RivetCore\Security\SecurityIntegrationStore::context((int) $client, (string) $provider);
+        }, null, ['provider' => 's']);
         // The license keys were cleartext on old installs; every reader goes through decryptSetting().
         $specs[] = new ColumnSpec('software', 'software_id', 'software_key', 'settings', true);
         $specs[] = new ColumnSpec('software_keys', 'software_key_id', 'software_key', 'settings', true);
