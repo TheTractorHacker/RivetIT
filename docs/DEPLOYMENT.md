@@ -135,6 +135,18 @@ signing or by an install with an empty settings key, `--allow-unauthenticated` f
 before IT-DS-8, and `--settings-key-file=<path>` to supply the original `config_settings_enc_key` when no
 `.settings-key` file sits next to the archive. Use the first two only after verifying where the file came from.
 
+## RivetIT needs MariaDB
+
+RivetIT needs **MariaDB 10.6 or newer**. MySQL (and Percona) do not work: the database updates use statements only MariaDB has, so an update would stop half way. `deploy/install.sh`, setup, the Update page, `deploy/update.sh` and `update_cli.php` refuse a MySQL server before anything changes. A MariaDB server is accepted whatever its version text says (a proxy, a custom version string); when it cannot be told, they warn and go on. CI installs and updates on MariaDB 10.6 and 11.
+
+**Already running on MySQL?** Stay on the version you have until the database is moved. An outline, **not tested with a real installation** (only the tables of an empty RivetIT database were moved from MySQL 8.0 to MariaDB 10.11 this way), so keep the old server unchanged until you have checked the new one:
+
+1. Stop the web server and cron on the RivetIT machine, so nothing writes. Make a backup, and keep the key file (`/etc/rivetit/keys.json`) and `config.php`.
+2. Dump the database on the MySQL server: `mysqldump --single-transaction --routines --triggers <database> > rivetit.sql`.
+3. MariaDB older than 11.4.5 does not know MySQL 8's default collation. Replace it in the dump: `sed 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g' rivetit.sql > rivetit-mariadb.sql`. This also changes that text where it stands inside your own data.
+4. Install MariaDB on a **new** server (installing it over MySQL replaces MySQL). Create the database (`CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`) and an account with the rights `deploy/install.sh` grants (its `GRANT` lines), then load the dump: `mariadb <database> < rivetit-mariadb.sql`.
+5. Point `config.php` at the new server, start the web server and cron, sign in, open a few records and a stored password, then run the update.
+
 ## 4. Backup & disaster recovery
 
 **Two independent backup systems exist. Knowing which one you're restoring matters — they use different
@@ -207,6 +219,8 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 `restore.sh` never creates an instance from nothing; the target must already have a `config.php`.
 
 ## 5. Updating
+
+Updates need MariaDB: see [RivetIT needs MariaDB](#rivetit-needs-mariadb).
 
 Use **Administration > Update**, `php scripts/update_cli.php --update` or `deploy/update.sh`. Each update needs a connection to
 github.com. If the package step cannot finish, the site says so and the Update page has a **Finish the update** button (on the

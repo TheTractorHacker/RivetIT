@@ -202,7 +202,9 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     // The database account can create the views the schema needs
     if ($db !== null) {
         $problem = dbPrivilegeProblem($db);
-        $add('dbgrants', 'The database account can take updates', $problem === '' ? 'ok' : 'fail', $problem === '' ? 'It can create and read views.' : 'It lacks a privilege that updates need.', $problem);
+        $engine = str_starts_with($problem, 'RivetIT needs MariaDB');
+        $add('dbgrants', $engine ? 'The database server is MariaDB' : 'The database account can take updates', $problem === '' ? 'ok' : 'fail',
+            $problem === '' ? 'It can create and read views.' : ($engine ? 'It is not MariaDB; updates do not run on it.' : 'It lacks a privilege that updates need.'), $problem);
     }
 
     // 9. Composer: informational. The release ships its vendor/ folder, so the server does not need it to update.

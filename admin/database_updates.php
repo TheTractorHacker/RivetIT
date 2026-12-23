@@ -12,6 +12,12 @@ if (!defined("LATEST_DATABASE_VERSION") || !defined("CURRENT_DATABASE_VERSION") 
     exit();
 }
 
+// Nothing is applied on MySQL: a later step would fail there and leave the database half updated.
+require_once __DIR__ . '/../includes/db_engine.php';
+if (($engine_problem = dbEngineProblem($mysqli)) !== '') {
+    throw new RuntimeException($engine_problem);
+}
+
 // A migration step ends by writing the next version into settings. CURRENT_DATABASE_VERSION is fixed when the
 // page loads, so testing it let a run apply exactly one step (and made a fresh install or a long upgrade need
 // the button pressed once per version). Each step below tests the version the database holds right now instead,
