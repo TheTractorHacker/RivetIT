@@ -188,7 +188,8 @@ HINT="$(head -c 80 "${WORK}/hint" 2>/dev/null | head -n 1)"
 
 G=(env -i "PATH=${PATH}" "HOME=${WORK}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C
    git -c core.hooksPath=/dev/null -c protocol.allow=never -c protocol.https.allow=always -c transfer.fsckObjects=true -c fetch.fsckObjects=true
-   -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+   -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60
+   -c gc.autoDetach=false -c maintenance.autoDetach=false)   # git's housekeeping must not live on with the refresh lock
 # Test hook only (never as root): the fixed address is served from a local folder.
 if [[ "${TEST}" -eq 1 && -n "${RIVETIT_REFRESH_TEST_REPO:-}" ]]; then
     G+=(-c protocol.file.allow=always -c "url.${RIVETIT_REFRESH_TEST_REPO}.insteadOf=${UPSTREAM}")
