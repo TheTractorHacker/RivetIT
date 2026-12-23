@@ -657,3 +657,4 @@ migration 0075_wazuh_connection_hardening
 migration 0076_clamav_finding_detail
 migration 0077_clamav_apply_attempts
 migration 0078_clamav_apply_claims
+migration 0084_rmm_schedule_other_rmm
