@@ -21,6 +21,8 @@ $ok(releaseGitErrorText(['one', 'two', 'three', 'four']) === 'two three four', '
 $ok(releaseIndexLock($dir, $empty) === null, 'no lock, nothing to say');
 file_put_contents($lock, '');
 $ok(releaseIndexLock($dir, $empty)['removable'] === false && !releaseRemoveIndexLock($dir, $empty) && is_file($lock), 'a fresh lock is left alone');
+touch($lock, time() - 420);
+$ok(releaseIndexLock($dir, $empty)['removable'] === false, 'seven minutes is not old enough');
 touch($lock, time() - 3600);
 file_put_contents("$empty/1/comm", "git\n");
 $ok(releaseIndexLock($dir, $empty)['removable'] === false, 'an old lock stays while a git process runs');

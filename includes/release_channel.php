@@ -374,7 +374,7 @@ function releaseGitErrorText(array $out): string
 }
 
 /** A lock git left behind is this old at least before it is offered for removal. */
-const RELEASE_LOCK_MIN_AGE_S = 300;
+const RELEASE_LOCK_MIN_AGE_S = 600;
 
 /** Is a git process alive on this server? null when that cannot be seen. */
 function releaseGitRunning(string $proc = '/proc'): ?bool
