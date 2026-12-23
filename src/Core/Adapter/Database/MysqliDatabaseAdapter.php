@@ -40,6 +40,33 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
         return $row === null ? null : (int) $row[0] !== 0;
     }
 
+    /** The connection this adapter runs on, for edition code that must write on the same one (same transaction). */
+    public function connection(): \mysqli
+    {
+        return $this->mysqli;
+    }
+
+    public function fetchOne(string $sql, array $params = []): ?array
+    {
+        [$rows] = $this->run($sql, $params);
+
+        return $rows[0] ?? null;
+    }
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        [$rows] = $this->run($sql, $params);
+
+        return $rows;
+    }
+
+    public function execute(string $sql, array $params = []): ExecutionResult
+    {
+        [, $result] = $this->run($sql, $params);
+
+        return $result;
+    }
+
     public function transaction(callable $callback): mixed
     {
         if ($this->inTransaction() === true) {
