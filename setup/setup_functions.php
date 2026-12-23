@@ -1250,7 +1250,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         try {
             $quarantine = (string) ($options['quarantine'] ?? setupQuarantineDir());
 
-            return ['ok' => true, 'quarantine' => $quarantine] + rivetUploadSanitize($rootReal, $quarantine);
+            return ['ok' => true, 'quarantine' => $quarantine] + rivetUploadSanitize($rootReal, $quarantine, !empty($options['browser_rules']));
         } catch (\Throwable $e) {
             return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => $e->getMessage()]]];
         }
@@ -1326,6 +1326,45 @@ if (!function_exists('setupPublishQuarantine')) {
         } finally {
             umask($mask);
         }
+    }
+}
+
+if (!function_exists('setupUploadsTargetProblem')) {
+    /** Why the staged files cannot be put into $uploadDir, or null. Called before anything is changed. */
+    function setupUploadsTargetProblem(string $uploadDir, string $stageDir): ?string {
+        $uploadDir = rtrim($uploadDir, '/');
+        if (!is_dir($uploadDir)) {
+            return is_writable(dirname($uploadDir)) ? null : 'the uploads folder does not exist and cannot be created';
+        }
+        if (!is_writable($uploadDir)) {
+            return "the web server cannot write to $uploadDir";
+        }
+        $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST,
+            RecursiveIteratorIterator::CATCH_GET_CHILD);
+        foreach ($walk as $node) {
+            if ($node->isDir() && !$node->isLink() && (!$node->isWritable() || !$node->isReadable())) {
+                return 'the web server cannot write to ' . $node->getPathname();
+            }
+        }
+        $bytes = 0;
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)) as $node) {
+            $bytes += $node->getSize();
+        }
+        $free = @disk_free_space($uploadDir);
+
+        return $free !== false && $free < $bytes + 64 * 1024 * 1024 ? 'there is not enough free disk space for the uploaded files' : null;
+    }
+}
+
+if (!function_exists('setupKeepUploadGuard')) {
+    /** A guard file of the server's own, which a restore keeps: uploads/.htaccess, and every index.php that holds only a known guard. */
+    function setupKeepUploadGuard(string $path, string $uploadDir): bool {
+        if ($path === "$uploadDir/.htaccess") {
+            return true;
+        }
+
+        return basename($path) === 'index.php' && is_file($path) && !is_link($path) && filesize($path) < 100
+            && in_array((string) file_get_contents($path), RIVET_UPLOAD_INDEX_GUARDS, true);
     }
 }
 

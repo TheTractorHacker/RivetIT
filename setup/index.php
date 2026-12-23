@@ -332,6 +332,8 @@ if (isset($_POST['restore'])) {
         'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
         'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore
         'skip_runnable' => true,
+        'browser_rules' => true,
+        'max_file_bytes' => 500 * 1024 * 1024,   // what the application accepts as one upload
         'quarantine' => "$tempDir/quarantine",   // kept for good only once the restore has gone through
     ]);
     $stageZip->close();
@@ -341,6 +343,26 @@ if (isset($_POST['restore'])) {
             return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
         }, $stageResult['issues'] ?? []);
         die("uploads.zip failed validation; nothing was changed:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    }
+
+    // Everything that could stop the files from being put back is settled here, before anything is changed. Files of a type that is not restored
+    // are left out only when the operator says so; .htaccess and .user.ini of the backup are never written and do not ask.
+    $held = array_filter($stageResult['skipped'], static fn (string $why, string $path): bool => $why !== 'server configuration or guard file' || basename($path) === 'index.php', ARRAY_FILTER_USE_BOTH);
+    if ($held && empty($_POST['skip_blocked_files'])) {
+        deleteDir($tempDir);
+        $lines = [];
+        foreach ($held as $path => $why) {
+            $lines[] = htmlspecialchars("$path: $why", ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+        die("Nothing was restored: these files of the backup are of a type that is not restored:<br>" . implode("<br>", $lines)
+            . "<br><br>To restore everything else, go back, tick \"Restore without these files\" and send the backup again. They stay in the backup zip.");
+    }
+    $uploadDir = rtrim(__DIR__ . "/../uploads", '/\\') . '/';
+    $stagedFiles = iterator_count(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)));
+    $problem = !$stagedFiles && !$stageResult['guards'] ? 'uploads.zip holds no files to restore' : setupUploadsTargetProblem($uploadDir, $stageDir);
+    if ($problem !== null) {
+        deleteDir($tempDir);
+        die("Nothing was restored: " . htmlspecialchars($problem, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ".");
     }
 
     // The backup passphrase opens the manifest (the settings key). Checked before anything changes: without it the restore would succeed
@@ -447,7 +469,6 @@ if (isset($_POST['restore'])) {
     }
 
     // ---------- 5) Restore uploads directory ----------
-    $uploadDir  = rtrim(__DIR__ . "/../uploads", '/\\') . '/';
     $uploadsZip = "$tempDir/uploads.zip";
 
     if (!file_exists($uploadsZip)) {
@@ -455,7 +476,8 @@ if (isset($_POST['restore'])) {
         die("Missing uploads.zip in the backup archive.");
     }
 
-    // Ensure uploads dir exists then clean it
+    // Ensure uploads dir exists then clean it; the server's own guard files stay
+    $ownHtaccess = is_file($uploadDir . '.htaccess') && !is_link($uploadDir . '.htaccess') ? file_get_contents($uploadDir . '.htaccess') : false;
     if (!is_dir($uploadDir)) {
         if (!mkdir($uploadDir, 0750, true)) {
             deleteDir($tempDir);
@@ -466,7 +488,11 @@ if (isset($_POST['restore'])) {
             new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::CHILD_FIRST
         ) as $item) {
-            $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+            if ($item->isDir() && !$item->isLink()) {
+                @rmdir($item->getPathname());
+            } elseif (!setupKeepUploadGuard($item->getPathname(), rtrim($uploadDir, '/'))) {
+                @unlink($item->getPathname());
+            }
         }
     }
 
@@ -490,7 +516,11 @@ if (isset($_POST['restore'])) {
         }
     }
     uploadFolderGuard(rtrim($uploadDir, '/\\'));
+    unset($stageResult['guards']['.htaccess']);   // uploads/.htaccess is never taken from a backup
     rivetUploadWriteGuards($uploadDir, $stageResult['guards']);   // our own guard files, in every upload folder
+    if ($ownHtaccess !== false) {
+        file_put_contents($uploadDir . '.htaccess', $ownHtaccess);
+    }
 
     // Verify uploads isn’t empty
     $hasFiles = false;
@@ -504,10 +534,6 @@ if (isset($_POST['restore'])) {
             if ($node->isDir()) $dirCount++;
             else { $fileCount++; $hasFiles = true; }
         }
-    }
-    if (!$hasFiles) {
-        deleteDir($tempDir);
-        die("Uploads restore appears empty after extraction.");
     }
 
     // ---------- 5b) Recover settings_enc_key from the backup's manifest ----------
@@ -555,6 +581,17 @@ if (isset($_POST['restore'])) {
     $_SESSION['alert_message'] .= ' ' . $manifestResult['message'];
 
     // ---------- 9) Done ----------
+    if ($stageResult['skipped']) {
+        // Said here, on a page of its own: the sign-in page shows no message.
+        $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Backup restored</title></head><body><h1>Backup restored</h1><p>'
+            . $h(htmlspecialchars_decode($_SESSION['alert_message'], ENT_QUOTES)) . '</p><h2>Not put back into uploads</h2><ul>';
+        foreach ($stageResult['skipped'] as $path => $why) {
+            echo '<li>' . $h("$path: $why") . '</li>';
+        }
+        echo '</ul><p><a href="../login.php">Continue to sign in</a></p></body></html>';
+        exit;
+    }
     header("Location: ../login.php");
     exit;
 }
@@ -1503,6 +1540,11 @@ if (isset($_POST['add_telemetry'])) {
                                         <input type="checkbox" class="form-check-input" name="restore_without_rmm_history" id="restore_without_rmm_history" value="1">
                                         <label class="form-check-label" for="restore_without_rmm_history">Restore without the device history (only asked for when the backup holds a PostgreSQL store).
                                         That history will <strong>not</strong> be restored.</label>
+                                    </div>
+                                    <div class="form-check mt-2">
+                                        <input type="checkbox" class="form-check-input" name="skip_blocked_files" id="skip_blocked_files" value="1">
+                                        <label class="form-check-label" for="skip_blocked_files">Restore without these files (only when the restore names files of a type it does not restore;
+                                        they stay in the backup zip).</label>
                                     </div>
                                     <div class="form-group mt-3">
                                         <label>Original settings key <span class="text-muted">(only for a backup whose manifest has no key)</span></label>
