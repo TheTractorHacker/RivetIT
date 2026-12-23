@@ -24,7 +24,7 @@ work="$(mktemp -d /tmp/schema.XXXXXX)"; chmod 755 "${work}"
 trap 'rm -rf "${work}" 2>/dev/null || sudo rm -rf "${work}"' EXIT
 umask 022
 app="${work}/app"; db="ci_schema_$$"
-root() { mariadb --no-defaults -S "${sock}" -uroot "$@"; }
+root() { mariadb --no-defaults --skip-ssl -S "${sock}" -uroot "$@"; }   # a socket needs no TLS; newer clients insist and MariaDB 10.6 has none
 mkdir "${work}/ini"; printf 'mysqli.default_socket=%s\npdo_mysql.default_socket=%s\n' "${sock}" "${sock}" > "${work}/ini/zz-schema.ini"
 export PHP_INI_SCAN_DIR=":${work}/ini" RIVETIT_KEYFILE="${work}/keys.json" RIVETMSP_KEYFILE="${work}/keys.json"
 export RIVETIT_REDIS_HOST=127.0.0.1 RIVETIT_REDIS_PORT=1 RIVETMSP_REDIS_HOST=127.0.0.1 RIVETMSP_REDIS_PORT=1
