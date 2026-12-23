@@ -219,7 +219,7 @@ function rivetRmmScrTriggerWords(array $r): string
 {
     return match ($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? 'time') {
         'start' => 'A computer started',
-        'held' => 'Held back: looked like an outage',
+        'held' => 'Held back',
         default => 'Its time',
     };
 }
@@ -1663,7 +1663,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     $rr = '';
     $why = $vm['runs'] !== [] && isset($vm['runs'][0][RIVET_SCHED_CORE_FIELDS['trigger']]);   // only a Core that tells why has the column
     foreach ($vm['runs'] as $r) {
-        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . (($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? '') === 'held' ? '<div class="small text-muted">' . (int) ($r[RIVET_SCHED_CORE_FIELDS['held_back']] ?? 0) . ' computer(s)</div>' : '') . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
+        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . (($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? '') === 'held' ? '<div class="small text-muted text-wrap" style="min-width:18rem">' . rmmH((string) ($r['note'] ?? '')) . '</div>' : '') . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
     }
     $o .= rivetRmmUiCard('Last runs', 'history', $vm['runs'] === [] ? '<div class="p-3 text-muted small">It has not run yet.</div>' : '<p class="small text-muted px-3 pt-2 mb-0">A run stays Running while some devices are held back (by a maintenance window, or by the spread time). They start when the hold ends, until the offline window closes.</p><div class="table-responsive"><table class="table table-sm mb-0"><caption class="visually-hidden">The last runs of this schedule</caption>'
         . rivetRmmUiThead(array_merge(['Due at'], $why ? ['Why'] : [], ['State', 'Jobs queued', 'Skipped: still running', 'Skipped: maintenance window', 'Skipped: other', 'Finished'])) . '<tbody>' . $rr . '</tbody></table></div>', '', '', true);

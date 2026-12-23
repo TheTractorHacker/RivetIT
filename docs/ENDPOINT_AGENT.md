@@ -537,7 +537,7 @@ This needs a RivetCore that has "also run when a computer starts"; RivetIT itsel
 A schedule with "Also run it when a computer starts" learns of a start from the restart it sees (the computer's uptime starts again) or, when the computer was silent for 15
 minutes or more, from the silence. Windows **Fast Startup** is the catch: "Shut down" keeps the uptime running, so a computer that was shut down and switched on again within
 15 minutes shows no restart, and one that was off for longer can only be told apart by its silence. When many computers are switched off and on together (a shop that closes, kiosks on one
-switch), their silence looks like an outage, and RivetCore holds those starts back on purpose. The schedule page then says so in a blue box and in Last runs ("Held back: looked like an outage").
+switch), their silence looks like an outage, and RivetCore holds those starts back on purpose. The schedule page then says so in a blue box and in Last runs ("Held back", with the reason below it).
 
 To make every start count, turn Fast Startup off on those computers, so that each power-on is a proven restart:
 
