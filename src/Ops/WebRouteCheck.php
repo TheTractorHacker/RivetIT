@@ -103,6 +103,18 @@ final class WebRouteCheck
         return WebRoutes::applyCommand($this->appRoot, $this->domain());
     }
 
+    /** How to bring the routes up to date: nothing applies them by itself, so first see the change, then apply exactly that change. */
+    public function steps(): string
+    {
+        if ($this->command() === '') {
+            return 'Nothing changes them by itself. This server has no root-owned copy of the server tools yet: install the server tools first '
+                . '(Administration > Update shows the commands; docs/DEPLOYMENT.md, "Running the server tools as root"). This notice then gives the commands.';
+        }
+
+        return 'Nothing changes them by itself. On the server, as root, first see the change: ' . $this->command() . ' --dry-run  Then apply exactly that change: '
+            . $this->command() . ' --yes-diff-sha <the hash the first command prints>';
+    }
+
     /** State of the installed routes file against the one this checkout ships. @return 'current'|'outdated'|'absent'|'unreadable' */
     public function fileState(): string
     {
@@ -333,10 +345,10 @@ final class WebRouteCheck
      */
     public function rows(array $r): array
     {
-        $cmd = $this->command();
+        $steps = $this->steps();
         $out = [];
         if ($r['state'] === 'skipped') {
-            $out[] = ['status' => 'skip', 'label' => 'Web server routes', 'detail' => $r['note'] . ' Command to bring them up to date: ' . $cmd];
+            $out[] = ['status' => 'skip', 'label' => 'Web server routes', 'detail' => $r['note'] . ' ' . $steps];
         } elseif ($r['state'] === 'missing') {
             $sec = false;
             $lines = [];
@@ -345,14 +357,14 @@ final class WebRouteCheck
                 $lines[] = $m['feature'] . ' (' . $m['location'] . ': ' . $m['problem'] . ')';
             }
             $out[] = ['status' => $sec ? 'fail' : 'warn', 'label' => 'Web server is missing routes (' . count($r['missing']) . ')',
-                'detail' => 'These features are affected: ' . implode('; ', $lines) . '. Fix it with one command as root on the server: ' . $cmd];
+                'detail' => 'These features are affected: ' . implode('; ', $lines) . '. ' . $steps];
         } else {
             $out[] = ['status' => 'ok', 'label' => 'Web server routes', 'detail' => "All {$r['checked']} checked routes answer correctly" . ($r['unknown'] ? " ({$r['unknown']} could not be judged right now)." : '.')];
         }
         if ($r['file'] === 'outdated') {
-            $out[] = ['status' => 'warn', 'label' => 'Web server routes file', 'detail' => 'The installed routes file differs from the one shipped with this version (a newer release may need a route). Bring it up to date as root: ' . $cmd];
+            $out[] = ['status' => 'warn', 'label' => 'Web server routes file', 'detail' => 'The installed routes file differs from the one shipped with this version (a newer release may need a route). ' . $steps];
         } elseif ($r['file'] === 'absent' && $r['state'] !== 'skipped') {
-            $out[] = ['status' => 'warn', 'label' => 'Web server routes file', 'detail' => 'This server still carries its nginx rules inline (older install) or the shared routes file is elsewhere. One command converts it safely, with a backup and automatic rollback: ' . $cmd];
+            $out[] = ['status' => 'warn', 'label' => 'Web server routes file', 'detail' => 'This server still carries its nginx rules inline (older install) or the shared routes file is elsewhere. The same two commands convert it, with a backup and automatic rollback. ' . $steps];
         }
         return $out;
     }
@@ -362,10 +374,10 @@ final class WebRouteCheck
     {
         if ($this->skipReason !== null) { return null; }
         if ($r['state'] === 'missing') {
-            return 'The web server is missing ' . count($r['missing']) . ' route' . (count($r['missing']) === 1 ? '' : 's') . ' this version needs. On the server, as root, run: ' . $this->command();
+            return 'The web server is missing ' . count($r['missing']) . ' route' . (count($r['missing']) === 1 ? '' : 's') . ' this version needs. ' . $this->steps();
         }
         if ($r['file'] === 'outdated') {
-            return 'The web server routes file is older than this version. On the server, as root, run: ' . $this->command();
+            return 'The web server routes file is older than this version. ' . $this->steps();
         }
         return null;
     }

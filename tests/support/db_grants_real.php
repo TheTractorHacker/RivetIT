@@ -65,7 +65,7 @@ mkdir("$app/app", 0777, true);
 mkdir("$app/other", 0777, true);
 $repo = dirname(__DIR__, 2);
 $provision = static function (string $password) use ($repo, $sock, $app): array {
-    $script = 'set -euo pipefail; source ' . escapeshellarg("$repo/deploy/lib/common.sh") . '; mysql() { [[ "${1:-}" != --defaults-extra-file=* ]] || shift; command mariadb --no-defaults -uroot -S ' . escapeshellarg($sock) . ' "$@"; }; '
+    $script = 'set -euo pipefail; source ' . escapeshellarg("$repo/deploy/lib/common.sh") . '; mysql() { [[ "${1:-}" != --defaults-extra-file=* ]] || shift; command mariadb --no-defaults --skip-ssl -uroot -S ' . escapeshellarg($sock) . ' "$@"; }; '
         . 'eval "$(sed -n \'/^provision_database()/,/^}/p\' ' . escapeshellarg("$repo/deploy/install.sh") . ')"; '
         . 'eval "$(declare -f db_account_reusable | sed \'1s/db_account_reusable/real_reusable/\')"; db_account_reusable() { real_reusable "$1" "$2" ' . escapeshellarg("$app/*/config.php") . '; }; '
         . 'APP_DIR=' . escapeshellarg("$app/app") . "; DB_NAME=gr_app; DB_PASSWORD=$password; provision_database";

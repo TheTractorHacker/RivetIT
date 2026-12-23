@@ -14,7 +14,7 @@ $st->bind_param('s', $argv[2]);
 $st->execute();
 $tables = [];
 foreach ($st->get_result() as $c) {
-    $tables[$c['TABLE_NAME']][$c['COLUMN_NAME']] = $c['COLUMN_TYPE'];
+    $tables[$c['TABLE_NAME']][$c['COLUMN_NAME']] = preg_replace(['~\s*/\*.*?\*/~', '~^((?:tiny|small|medium|big)?int)\(\d+\)~'], ['', '$1'], $c['COLUMN_TYPE']);   // not every MariaDB says the same: /* mariadb-5.3 */, int widths
 }
 if ($tables === []) {
     fwrite(STDERR, "no tables in {$argv[2]}\n");
