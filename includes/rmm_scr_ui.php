@@ -217,7 +217,11 @@ function rivetRmmScrNextRun(array $s, ?int $now = null): array
 /** Why a run or a job exists, when Core says (a Core with "also when a computer starts" puts `trigger` on each row): at its time, or because a computer started. */
 function rivetRmmScrTriggerWords(array $r): string
 {
-    return ($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? 'time') === 'start' ? 'A computer started' : 'Its time';
+    return match ($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? 'time') {
+        'start' => 'A computer started',
+        'held' => 'Held back: looked like an outage',
+        default => 'Its time',
+    };
 }
 
 /** A badge for a job or run state, icon and word. */
@@ -1111,6 +1115,7 @@ function rivetRmmScrScheduleDetail(array $ctx, array $get): array
         return $vm;
     }
     $vm['schedule'] = $r['data']['schedule'];
+    $vm['start_notice'] = is_array($r['data'][RIVET_SCHED_CORE_FIELDS['start_notice']] ?? null) ? $r['data'][RIVET_SCHED_CORE_FIELDS['start_notice']] : null;   // only a Core that holds starts back sends it
     $vm['job_expiry_s'] = rivetRmmScrJobExpiryS($ctx['mysqli']);
     if ($vm['edit'] || (string) $vm['schedule']['target']['type'] === 'group') {
         $vm['group_counts'] = rivetRmmScrGroupCounts($ctx);   // one count per group: only where the page shows them
@@ -1447,7 +1452,8 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         $o .= '<div class="form-check mt-3" id="sch-onstart"><input class="form-check-input" type="checkbox" id="sch_onstart" name="on_start" value="1"' . ($st['on_start'] ? ' checked' : '') . '>'
             . '<label class="form-check-label" for="sch_onstart">Also run it when a computer starts</label>'
             . '<div class="form-text">A computer that starts or restarts gets the script once, at most every 15 minutes. Waking up after 15 minutes or more of sleep counts as a start too. '
-            . 'Do not use this for a script that restarts the computer: it would run again after every restart.</div></div>';
+            . 'Do not use this for a script that restarts the computer: it would run again after every restart. '
+            . 'If many computers are switched off and on together, turn Windows Fast Startup off on them so that every start counts (<a href="' . RIVET_SCHED_FASTSTART_DOC . '" target="_blank" rel="noopener noreferrer">how</a>).</div></div>';
     }
     if ($caps['time_zone']) {
         $keepZone = $curZone !== 'UTC' && $curZone !== $tz ? $curZone : null;
@@ -1625,6 +1631,10 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
             . '<a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '#scr-runs">See the jobs under Recent runs of the script</a>'
             . ($s['target']['type'] === 'device' ? ', or on the Jobs tab of the device' : '') . '. Each computer reports when it has run it.</div>';
     }
+    $n = $vm['start_notice'] ?? null;
+    if (is_array($n) && (string) ($n['text'] ?? '') !== '') {
+        $o .= '<div class="alert alert-info small" role="status" id="sch-start-notice"><i class="fas fa-info-circle me-1" aria-hidden="true"></i><strong>' . rivetRmmAutoUtc((string) ($n['at'] ?? '')) . '</strong> ' . rmmH((string) $n['text']) . '</div>';
+    }
     $cur = (int) ($vm['script']['current_version'] ?? 0);
     $params = (array) $s['params'];
     $pv = [];
@@ -1653,7 +1663,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     $rr = '';
     $why = $vm['runs'] !== [] && isset($vm['runs'][0][RIVET_SCHED_CORE_FIELDS['trigger']]);   // only a Core that tells why has the column
     foreach ($vm['runs'] as $r) {
-        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
+        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . (($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? '') === 'held' ? '<div class="small text-muted">' . (int) ($r[RIVET_SCHED_CORE_FIELDS['held_back']] ?? 0) . ' computer(s)</div>' : '') . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
     }
     $o .= rivetRmmUiCard('Last runs', 'history', $vm['runs'] === [] ? '<div class="p-3 text-muted small">It has not run yet.</div>' : '<p class="small text-muted px-3 pt-2 mb-0">A run stays Running while some devices are held back (by a maintenance window, or by the spread time). They start when the hold ends, until the offline window closes.</p><div class="table-responsive"><table class="table table-sm mb-0"><caption class="visually-hidden">The last runs of this schedule</caption>'
         . rivetRmmUiThead(array_merge(['Due at'], $why ? ['Why'] : [], ['State', 'Jobs queued', 'Skipped: still running', 'Skipped: maintenance window', 'Skipped: other', 'Finished'])) . '<tbody>' . $rr . '</tbody></table></div>', '', '', true);

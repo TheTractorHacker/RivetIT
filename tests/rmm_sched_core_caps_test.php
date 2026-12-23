@@ -115,8 +115,13 @@ if (method_exists(\RivetCore\Rmm\Scripts\CronSchedule::class, 'nextIn')) {   // 
 // ---- the last runs say why they happened
 t('a run at its time', rivetRmmScrTriggerWords(['trigger' => 'time']), 'Its time');
 t('a run because a computer started', rivetRmmScrTriggerWords(['trigger' => 'start']), 'A computer started');
+t('starts held back as an outage', rivetRmmScrTriggerWords(['trigger' => 'held']), 'Held back: looked like an outage');
+has('the hint names Fast Startup and links the docs', $n, 'turn Windows Fast Startup off on them so that every start counts (<a href="' . RIVET_SCHED_FASTSTART_DOC . '"');
+has('the link goes to the docs section', RIVET_SCHED_FASTSTART_DOC, 'ENDPOINT_AGENT.md#27-windows-fast-startup-and-schedules-that-run-when-a-computer-starts');
+t('the docs have that section, with the command and the hibernation note', (bool) preg_match('/^## 27\. Windows Fast Startup and schedules that run when a computer starts$/m', $docs = file_get_contents(__DIR__ . '/../docs/ENDPOINT_AGENT.md')) && str_contains($docs, 'powercfg /h off') && str_contains($docs, 'also turns off hibernation'), true);
+lacks('caps off: the hint is not there', $base, 'Fast Startup');
 t('an old Core says nothing and means its time', rivetRmmScrTriggerWords([]), 'Its time');
-t('the field names live in one place', array_keys(RIVET_SCHED_CORE_FIELDS), ['on_start', 'timezone', 'trigger']);
+t('the field names live in one place', array_keys(RIVET_SCHED_CORE_FIELDS), ['on_start', 'timezone', 'trigger', 'start_notice', 'held_back']);
 
 echo $f === 0 ? "ok\n" : "$f FAILED\n";
 exit($f === 0 ? 0 : 1);

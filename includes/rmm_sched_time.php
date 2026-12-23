@@ -24,11 +24,14 @@ const RIVET_SCHED_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const RIVET_SCHED_DOM_MAX = 28;
 
 /**
- * What a newer RivetCore can do for a schedule (rivet-core #296: `on_start`, `timezone`, and `trigger` in runs and history). Both lists are the ONE place that
+ * What a newer RivetCore can do for a schedule (rivet-core #296: `on_start`, `timezone`, `trigger` in runs and history, and `start_notice` / `held_back` for starts held back). Both lists are the ONE place that
  * names Core's fields, so a change in Core's draft is a change here and nowhere else. The features are found by asking the installed code whether it has them
  * (a method of the class that does the work), never by a version text, so a Core that lacks them leaves every page exactly as it was.
  */
-const RIVET_SCHED_CORE_FIELDS = ['on_start' => 'on_start', 'timezone' => 'timezone', 'trigger' => 'trigger'];
+const RIVET_SCHED_CORE_FIELDS = ['on_start' => 'on_start', 'timezone' => 'timezone', 'trigger' => 'trigger', 'start_notice' => 'start_notice', 'held_back' => 'held_back'];
+
+/** Where the short explanation of Windows Fast Startup is (docs/ENDPOINT_AGENT.md, section 27). */
+const RIVET_SCHED_FASTSTART_DOC = 'https://github.com/TheTractorHacker/RivetIT/blob/beta/docs/ENDPOINT_AGENT.md#27-windows-fast-startup-and-schedules-that-run-when-a-computer-starts';
 
 /** @return array{run_on_start:bool,time_zone:bool} what the installed Core's code can do; the database part is checked by the caller (rivetRmmScrScheduleCaps) */
 function rivetSchedCoreCaps(): array
