@@ -387,7 +387,7 @@ if (is_array($schema)) {
         foreach ($columns as $colName => $colType) {
             if (!isset($dbTables[$tableName][$colName])) {
                 $dbComparison[] = ['name' => "Column `$colName` missing in table `$tableName`", 'status' => 'Missing Column'];
-            } elseif (strcasecmp($colType, preg_replace('~\s*/\*.*?\*/~', '', $dbTables[$tableName][$colName])) !== 0) {   // views carry /* mariadb-5.3 */ on some versions only
+            } elseif (strcasecmp($colType, preg_replace(['~\s*/\*.*?\*/~', '~^((?:tiny|small|medium|big)?int)\(\d+\)~'], ['', '$1'], $dbTables[$tableName][$colName])) !== 0) {   // comment markers and int widths differ between MariaDB versions
                 $dbComparison[] = ['name' => "Data type mismatch for `$colName` in table `$tableName`", 'status' => "Expected: $colType, Found: {$dbTables[$tableName][$colName]}"];
             }
         }
