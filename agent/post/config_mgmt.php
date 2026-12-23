@@ -67,7 +67,11 @@ switch ($action) {
         rivetRmmAutoDone($r, 'The saved draft is valid.', $editor);
 
     case 'config_profile_publish':
-        $r = rivetSecApi($ctx, 'POST', array_merge($base, ['profiles', $pid, 'publish']), [], ['client_id' => $client]);
+        $reviewed = rivetRmmAutoStr('content_hash', 64);
+        $r = rivetSecApi($ctx, 'POST', array_merge($base, ['profiles', $pid, 'publish']), [], ['client_id' => $client] + (preg_match('/^[0-9a-f]{64}$/', $reviewed) === 1 ? ['content_hash' => $reviewed] : []));
+        if (!$r['ok'] && (int) $r['status'] === 409) {
+            $r['error'] = 'Somebody changed this draft. Reload it.';
+        }
         $unchanged = !empty($r['data']['unchanged']);
         rivetRmmAutoDone($r, $unchanged ? 'Nothing changed since the last revision, so no new revision was made.' : 'Revision ' . (int) ($r['data']['number'] ?? 0) . ' published.' . (($r['data']['approval']['status'] ?? '') === 'pending' ? ' It waits for approval.' : ''),
             $r['ok'] ? '/admin/config_revisions.php?client_id=' . $client . '&profile_id=' . $pid : $editor);

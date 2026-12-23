@@ -2,6 +2,7 @@
 require_once __DIR__ . '/support/test_bootstrap.php';   // the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 // Why a job failed, and one row per company-wide connection. php tests/it_sec_display_test.php
+require_once (getenv('RIVETIT_TEST_VENDOR_DIR') ?: dirname(__DIR__) . '/vendor') . '/autoload.php';
 require_once dirname(__DIR__) . '/includes/security_status.php';
 $fail = 0;
 $ok = function (bool $c, string $l) use (&$fail) { echo ($c ? '  ok   ' : '  FAIL ') . "$l\n"; $fail += $c ? 0 : 1; };
@@ -19,11 +20,9 @@ $mine = rivetSecOneRowPerConnection([$p(21, 'ok'), $p(22, 'down'), $p(23, 'ok')]
 $ok(count($mine) === 2 && $mine[0]['client_id'] === 0 && $mine[0]['status'] === 'ok' && $mine[1]['client_id'] === 22 && $mine[1]['status'] === 'down', 'a department with its own connection keeps its row and its outage');
 $ok(rivetSecSeverityWords('critical') === 'Critical: deal with it today' && rivetSecSeverityWords('x') === 'For information', 'severity in words');
 $ok(str_contains(rivetSecNextStep('clamav', 'threat'), 'Scan the computer again') && str_contains(rivetSecNextStep('wazuh', 'vulnerability'), 'Update') && rivetSecNextStep('wazuh', 'other') !== '', 'every finding has a next step');
-$ok(str_contains(rivetSecNextStep('clamav', 'malware', true, true), 'Quarantine the file') && !str_contains(rivetSecNextStep('clamav', 'malware', false, true), 'Quarantine the file')
-    && str_contains(rivetSecNextStep('clamav', 'malware', false, true), 'remove it by hand') && str_starts_with(rivetSecNextStep('clamav', 'malware', false, false), 'Scan the computer again to confirm first'), 'ClamAV advice follows whether quarantine can work');
-$row = ['provider' => 'clamav', 'device_id' => 7, 'status' => 'open'];
-$ok(rivetSecCanQuarantine($row, ['quarantine' => true], true) && !rivetSecCanQuarantine($row, ['quarantine' => false], true) && !rivetSecCanQuarantine($row, ['quarantine' => true], false), 'the button needs a capable agent and a proven path');
-$ok(rivetSecPathProven(7, 'Eicar in C:/tmp/a in b.txt', 'ca:' . sha1('7|C:/tmp/a in b.txt|Eicar')) && !rivetSecPathProven(7, 'Eicar in C:/tmp/x', 'ca:' . sha1('7|C:/tmp/y|Eicar')), 'a path is proven by the finding id');
+$ok(str_contains(rivetSecNextStep('clamav', 'malware', null), 'Quarantine the file') && !str_contains(rivetSecNextStep('clamav', 'malware'), 'Quarantine the file')
+    && str_contains(rivetSecNextStep('clamav', 'malware', 'agent_update_required'), "Update this computer's agent") && str_contains(rivetSecNextStep('clamav', 'malware'), 'remove it by hand'), 'ClamAV advice follows Core\'s reason against quarantine');
+$ok(rivetSecNextStep('clamav', 'scan_result_lost', 'unlisted') === 'A ClamAV scan result could not be saved. Scan this computer again.', 'a lost scan result only asks for another scan');
 if (getenv('RIVETIT_TEST_DB') === '1') {
     $name = (string) getenv('RIVETIT_TEST_DB_NAME');
     if (!str_contains($name, 'scratch') && !str_starts_with($name, 'scr_')) { fwrite(STDERR, "Refusing: the test database name must be a scratch one.\n"); exit(2); }
