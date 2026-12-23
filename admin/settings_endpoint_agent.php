@@ -110,6 +110,7 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
         </form>
     </div>
 </div>
+<?php if ($moduleOn) { require_once dirname(__DIR__) . '/includes/rmm_parts_admin.php'; echo rivetEaPartsCard((array) $cfg['features'], (string) $csrf); } ?>
 
 <?php $eaTab('top'); ?>
 <?php if ($newToken) { $dep = $newToken['deploy'] ?? null; ?>
