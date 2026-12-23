@@ -77,7 +77,16 @@ function rivetUploadSanitize(string $dir, string $quarantine, bool $browser = fa
     $result = ['skipped' => [], 'guards' => []];
     $htaccess = rivetUploadHtaccessGuards();
     $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-    foreach (iterator_to_array($walk) as $item) {
+    $items = iterator_to_array($walk);
+    // A folder cannot carry the name of a file the server keeps in upload folders: the restore could not be finished.
+    foreach ($items as $item) {
+        $folder = rtrim(strtolower($item->getFilename()), ". \t");
+        if (!$item->isLink() && $item->isDir() && in_array($folder, ['.htaccess', '.user.ini', 'index.php'], true)) {
+            throw new RuntimeException('a folder in the backup\'s uploads is named like a file the server keeps: '
+                . rivetUploadPrintable(substr($item->getPathname(), strlen(rtrim($dir, '/')) + 1)));
+        }
+    }
+    foreach ($items as $item) {
         $path = $item->getPathname();
         $name = substr($path, strlen(rtrim($dir, '/')) + 1);
         if (!$item->isLink() && $item->isDir()) {

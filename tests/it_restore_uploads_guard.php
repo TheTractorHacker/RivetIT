@@ -76,7 +76,36 @@ $r = rivetUploadSanitize("$tmp/run", "$tmp/q2");
 $left = array_filter($run, fn($n) => is_file("$tmp/run/clients/1/$n") || @file_get_contents("$tmp/q2/clients/1/$n") !== "content of $n");
 $ok('runnable names are quarantined, not restored' . ($left ? ': ' . implode(', ', $left) : ''), !$left && count($r['skipped']) === count($run));
 $ok('the quarantine is private', (fileperms("$tmp/q2") & 0077) === 0 && (fileperms("$tmp/q2/clients/1/a.php") & 0077) === 0);
+
+// names the server keeps: refused while nothing has been changed yet
+foreach (['users/index.php/x.txt', 'clients/.HTACCESS/x.txt', 'clients/1/.user.ini./x.txt'] as $n => $name) {
+    $z = new ZipArchive(); $z->open("$tmp/k$n.zip", ZipArchive::CREATE); $z->addFromString($name, 'x'); $z->close();
+    $z = new ZipArchive(); $z->open("$tmp/k$n.zip");
+    $r = extractUploadsZipWithValidationReport($z, "$tmp/kept$n", ['content_scan' => false, 'skip_runnable' => true, 'quarantine' => "$tmp/q3", 'browser_rules' => true]); $z->close();
+    $ok("a folder named like a server file fails the archive: $name", !$r['ok'] && str_contains($r['issues'][0]['reason'], 'the server keeps'));
+}
+foreach (['users' => 'holds a guard of the server\'s own', 'kb' => 'gets the guard files', 'custom/own' => 'holds a guard of the server\'s own'] as $name => $why) {
+    $d = "$tmp/c" . md5($name);
+    mkdir("$d/up/users", 0700, true); mkdir("$d/up/custom/own", 0700, true); mkdir(dirname("$d/st/$name"), 0700, true);
+    file_put_contents("$d/up/users/index.php", ''); file_put_contents("$d/up/custom/own/index.php", ''); file_put_contents("$d/st/$name", 'x');
+    $problem = (string) setupUploadsTargetProblem("$d/up/", "$d/st");
+    $ok("a file where a folder $why is refused first: $name", str_contains($problem, "uploads/$name"));
+}
+
+// a copy that fails: the rest is restored, the guard files are there, the failure is named
+mkdir("$tmp/pub/st/kb/1", 0700, true); mkdir("$tmp/pub/st/clients", 0700, true); mkdir("$tmp/pub/up", 0700);
+foreach (['kb/1/article.txt', 'clients/full.bin', 'clients/note.txt'] as $f) { file_put_contents("$tmp/pub/st/$f", 'x'); }
+file_put_contents("$tmp/pub/up/.htaccess", "# own\n");
+$failed = setupPublishUploads("$tmp/pub/st", "$tmp/pub/up/", [], static function (string $from, string $to): bool {
+    if (basename($to) === 'full.bin') { file_put_contents($to, 'half'); return false; }
+    return copy($from, $to);
+});
+$ok('a failed copy is named, leaves no half file and does not stop the others', $failed === ['uploads/clients/full.bin'] && !file_exists("$tmp/pub/up/clients/full.bin")
+    && is_file("$tmp/pub/up/clients/note.txt") && is_file("$tmp/pub/up/kb/1/article.txt"));
+$ok('the guard files are there all the same', file_get_contents("$tmp/pub/up/kb/1/.htaccess") === $deny && is_file("$tmp/pub/up/clients/index.php")
+    && file_get_contents("$tmp/pub/up/.htaccess") === "# own\n");
 deleteDir($tmp);
+$ok('the wizard applies the settings key before the uploads', strpos($index, '$manifestResult = applyManifestSettingsEncKey(') < strpos($index, '$notRestored = setupPublishUploads('));
 
 // the browser restore holds back nothing the application accepts as an upload: every upload list is read from the code
 $lists = '';

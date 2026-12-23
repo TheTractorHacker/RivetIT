@@ -468,75 +468,7 @@ if (isset($_POST['restore'])) {
         die("Missing db.sql in the backup archive.");
     }
 
-    // ---------- 5) Restore uploads directory ----------
-    $uploadsZip = "$tempDir/uploads.zip";
-
-    if (!file_exists($uploadsZip)) {
-        deleteDir($tempDir);
-        die("Missing uploads.zip in the backup archive.");
-    }
-
-    // Ensure uploads dir exists then clean it; the server's own guard files stay
-    $ownHtaccess = is_file($uploadDir . '.htaccess') && !is_link($uploadDir . '.htaccess') ? file_get_contents($uploadDir . '.htaccess') : false;
-    if (!is_dir($uploadDir)) {
-        if (!mkdir($uploadDir, 0750, true)) {
-            deleteDir($tempDir);
-            die("Failed to create uploads directory.");
-        }
-    } else {
-        foreach (new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::CHILD_FIRST
-        ) as $item) {
-            if ($item->isDir() && !$item->isLink()) {
-                @rmdir($item->getPathname());
-            } elseif (!setupKeepUploadGuard($item->getPathname(), rtrim($uploadDir, '/'))) {
-                @unlink($item->getPathname());
-            }
-        }
-    }
-
-    // Copy the already validated staging tree into uploads/.
-    $stageReal = realpath($stageDir);
-    if ($stageReal !== false) {
-        foreach (new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($stageReal, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        ) as $node) {
-            $rel = substr($node->getPathname(), strlen($stageReal) + 1);
-            $dest = $uploadDir . $rel;
-            if ($node->isLink()) { continue; }
-            if ($node->isDir()) { @mkdir($dest, 0750, true); uploadFolderGuard($dest); continue; }   // IT-RT2 (IT-DELTA-13): an old backup has no index.php guards
-            @mkdir(dirname($dest), 0750, true);
-            if (!copy($node->getPathname(), $dest)) {
-                deleteDir($tempDir);
-                die("Failed to place a restored upload file.");
-            }
-            @chmod($dest, 0640);
-        }
-    }
-    uploadFolderGuard(rtrim($uploadDir, '/\\'));
-    unset($stageResult['guards']['.htaccess']);   // uploads/.htaccess is never taken from a backup
-    rivetUploadWriteGuards($uploadDir, $stageResult['guards']);   // our own guard files, in every upload folder
-    if ($ownHtaccess !== false) {
-        file_put_contents($uploadDir . '.htaccess', $ownHtaccess);
-    }
-
-    // Verify uploads isn’t empty
-    $hasFiles = false;
-    $fileCount = 0; $dirCount = 0;
-    if (is_dir($uploadDir)) {
-        $it = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        );
-        foreach ($it as $node) {
-            if ($node->isDir()) $dirCount++;
-            else { $fileCount++; $hasFiles = true; }
-        }
-    }
-
-    // ---------- 5b) Recover settings_enc_key from the backup's manifest ----------
+    // ---------- 5) (before the uploads, so the site works whatever happens to them) Recover settings_enc_key from the backup's manifest ----------
     // See applyManifestSettingsEncKey()'s own doc comment (setup_functions.php) for why this
     // matters: without it, a restore onto any config.php other than this backup's own original
     // one leaves every encrypted settings column (SMTP/IMAP passwords, RMM/webhook secrets, the
@@ -558,14 +490,38 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    // ---------- 8) Finalize setup flag (append safely) ----------
+    // ---------- Finalize setup flag (append safely) ----------
     $append = "\n\$config_enable_setup = 0;\n\n";
-    if (!@file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX)) {
-        $_SESSION['alert_message'] = "Backup restored ($fileCount files, $dirCount folders), but couldn't update setup flag — please set \$config_enable_setup = 0 in config.php.";
-    } else {
+    $flagSet = (bool) @file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX);
+    if ($flagSet) {
         setupConfigChanged($configPath);
-        $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
+    // ---------- 6) Restore uploads directory ----------
+    $uploadsZip = "$tempDir/uploads.zip";
+
+    if (!file_exists($uploadsZip)) {
+        deleteDir($tempDir);
+        die("Missing uploads.zip in the backup archive.");
+    }
+
+    $notRestored = setupPublishUploads($stageDir, $uploadDir, $stageResult['guards']);
+
+    $fileCount = 0; $dirCount = 0;
+    if (is_dir($uploadDir)) {
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST,
+            RecursiveIteratorIterator::CATCH_GET_CHILD
+        );
+        foreach ($it as $node) {
+            if ($node->isDir()) $dirCount++;
+            else $fileCount++;
+        }
+    }
+    $_SESSION['alert_message'] = ($notRestored ? "The database was restored, but not all files were ($fileCount files, $dirCount folders in uploads)."
+        : "Full backup restored successfully ($fileCount files, $dirCount folders).")
+        . ($flagSet ? '' : " The setup flag could not be updated: please set \$config_enable_setup = 0 in config.php.");
+
     $keptIn = setupQuarantineDir();
     try {
         setupPublishQuarantine("$tempDir/quarantine", $keptIn);
@@ -581,15 +537,32 @@ if (isset($_POST['restore'])) {
     $_SESSION['alert_message'] .= ' ' . $manifestResult['message'];
 
     // ---------- 9) Done ----------
-    if ($stageResult['skipped']) {
+    if ($stageResult['skipped'] || $notRestored) {
         // Said here, on a page of its own: the sign-in page shows no message.
         $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Backup restored</title></head><body><h1>Backup restored</h1><p>'
-            . $h(htmlspecialchars_decode($_SESSION['alert_message'], ENT_QUOTES)) . '</p><h2>Not put back into uploads</h2><ul>';
-        foreach ($stageResult['skipped'] as $path => $why) {
-            echo '<li>' . $h("$path: $why") . '</li>';
+        $title = $notRestored ? 'Database restored, some files were not' : 'Backup restored';
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' . $h($title) . '</title></head><body><h1>' . $h($title) . '</h1><p>'
+            . $h(htmlspecialchars_decode($_SESSION['alert_message'], ENT_QUOTES)) . '</p>';
+        if ($notRestored) {
+            echo '<h2>The database was restored, these files were not:</h2><ul>';
+            foreach (array_slice($notRestored, 0, 50) as $path) {
+                echo '<li>' . $h($path) . '</li>';
+            }
+            echo (count($notRestored) > 50 ? '<li>' . $h('and ' . (count($notRestored) - 50) . ' more') . '</li>' : '') . '</ul>'
+                . '<p>To finish, fix the cause (for example free disk space), copy the same backup zip to the server and run this there, before anyone starts working '
+                . '(it restores the database and the files again from that zip):</p><pre>'
+                . $h('sudo ' . dirname(__DIR__) . '/deploy/restore_admin_zip.sh --app-dir=' . dirname(__DIR__)
+                    . " --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore")
+                . '</pre><p>/root/backup.pass is a file holding the backup passphrase, readable by root only (chmod 600).</p>';
         }
-        echo '</ul><p><a href="../login.php">Continue to sign in</a></p></body></html>';
+        if ($stageResult['skipped']) {
+            echo '<h2>Not put back into uploads</h2><ul>';
+            foreach ($stageResult['skipped'] as $path => $why) {
+                echo '<li>' . $h("$path: $why") . '</li>';
+            }
+            echo '</ul>';
+        }
+        echo '<p><a href="../login.php">Continue to sign in</a></p></body></html>';
         exit;
     }
     header("Location: ../login.php");
