@@ -30,10 +30,10 @@ $ok($id > 0, 'a schedule that leaves them out, like one made before this release
 $sch = $api('GET', ['schedules', $id])['data']['schedule'];
 $ok((int) $sch['device_count'] === 1 && (int) $sch['skipped_other_rmm'] === 1 && empty($sch['include_other_rmm']), 'it reaches one computer and skips one');
 $note = rivetRmmScrOtherRmmNote($sch, 'tok', true, '/agent/rmm_schedules.php?schedule_id=' . $id);
-$ok(str_contains($note, 'Skips 1 computer managed by another management tool') && str_contains($note, 'value="include_other_rmm"') && str_contains($note, 'Include them'), 'the page says so, with the button');
+$ok(str_contains($note, 'Skips 1 computer managed by another RMM') && str_contains($note, 'value="include_other_rmm"') && str_contains($note, 'Include them'), 'the page says so, with the button');
 $ok(!str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', false, '/x'), 'Include them'), 'no button without the right to edit');
 $runNow = rivetRmmScrRunNowForm($sch, ['destructive' => 0], ['groups' => [$gid => 'Kiosks']], [$gid => ['name' => 'Kiosks', 'count' => 2]], 'tok');
-$ok(str_contains(html_entity_decode($runNow), '2 computers, 1 of them managed by another management tool'), 'Run now names both computers');
+$ok(str_contains(html_entity_decode($runNow), '2 computers, 1 of them managed by another RMM'), 'Run now names both computers');
 
 $r = $api('POST', ['runs'], ['library_script_id' => $sid, 'target' => ['type' => 'group', 'id' => $gid], 'params' => (object) []]);
 $ok($r['ok'] && (int) ($r['data']['device_count'] ?? 0) === 2, 'Run now reaches both (' . ($r['error'] ?? '') . ')');
@@ -41,7 +41,7 @@ $ok($r['ok'] && (int) ($r['data']['device_count'] ?? 0) === 2, 'Run now reaches 
 $r = $api('PATCH', ['schedules', $id], ['include_other_rmm' => true]);
 $sch = $api('GET', ['schedules', $id])['data']['schedule'];
 $ok($r['ok'] && !empty($sch['include_other_rmm']) && (int) $sch['device_count'] === 2 && (int) $sch['skipped_other_rmm'] === 0, '"Include them" takes both in (' . ($r['error'] ?? '') . ')');
-$ok(str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', true, '/x'), 'Includes 1 computer managed by another management tool') && !str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', true, '/x'), 'Include them'), 'and the page now says it is included');
+$ok(str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', true, '/x'), 'Includes 1 computer managed by another RMM') && !str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', true, '/x'), 'Include them'), 'and the page now says it is included');
 $ok(rivetRmmScrOtherRmmTotal(['mysqli' => $db, 'uid' => 1]) === 1, 'the count shown where no target is chosen yet');
 $r = $api('POST', ['schedules'], ['name' => 'New one'] + $new);
 $ok(!empty($r['data']['schedule']['include_other_rmm']), 'a new schedule includes them by itself');
