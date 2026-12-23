@@ -538,7 +538,7 @@ def run():
     status(a, data)
     n = len(before['open'])
     print('Checked (a sample, up to 5 of each kind): the app opens the %d stored secret(s) it opened before, with the file and with a copy of it.' % n if n
-          else 'Checked: no stored secret to open yet; the app sealed and opened a test value with the file and with a copy of it.')
+          else 'Checked: the app sealed and opened a test value with the file and with a copy of it%s.' % ('' if restoring else '; no stored secret to open yet'))
     print('\nSAVE A COPY OF %s OFF THIS SERVER NOW. Without it the stored secrets in a backup cannot be opened.' % path)
     print('It is as secret as the passwords it protects: move it over an encrypted connection only.')
     if a['cmd'] == 'add-key':
