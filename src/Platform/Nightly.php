@@ -47,7 +47,7 @@ final class Nightly
         }
         PlatformSettings::set($db, 'nightly_last_run', $today);
 
-        foreach (['audit_chain' => 'verifyAuditChain', 'document_reviews' => 'documentReviews', 'stale_assets' => 'staleAssets', 'orphan_links' => 'orphanLinks'] as $key => $method) {
+        foreach (['sealed_keys' => 'checkSealedKeys', 'audit_chain' => 'verifyAuditChain', 'document_reviews' => 'documentReviews', 'stale_assets' => 'staleAssets', 'orphan_links' => 'orphanLinks'] as $key => $method) {
             try {
                 $out[$key] = self::$method($db);
             } catch (\Throwable $e) {
@@ -59,6 +59,22 @@ final class Nightly
         }
 
         return $out;
+    }
+
+    /** Stored secrets that name a key the key file no longer holds cannot be opened: say so while an older copy of the file may still exist. @return array<string,int> */
+    public static function checkSealedKeys(\mysqli $db): array
+    {
+        $missing = (new \ITFlow\Crypto\RewrapService($db))->missingKeys();
+        if ($missing === []) {
+            RecoveryAlerts::clear($db, 'crypto.key_missing');
+
+            return [];
+        }
+        RecoveryAlerts::raise($db, 'crypto.key_missing', 'Stored secrets cannot be opened: a key is missing',
+            array_sum($missing) . ' stored value(s) are sealed with a key that is not in the key file (' . implode(', ', array_keys($missing)) . '). Keep every older copy of the key file and follow '
+            . 'docs/KEY_MANAGEMENT.md, "Repairing a removed key".', 'crypto.key_missing', ['kids' => array_keys($missing), 'values' => array_sum($missing)], '/admin/settings_security.php');
+
+        return $missing;
     }
 
     /** @return array<string,mixed> */

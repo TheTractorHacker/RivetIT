@@ -33,6 +33,50 @@ Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.
 
 `keys_cli.php add-key` (new active key) -> `rewrap_cli.php --dry-run` -> `rewrap_cli.php` until 0 rewrapped -> take a fresh offline copy -> keep the old key for one backup cycle -> `keys_cli.php retire <kid>` (refused while any value still uses it). The panel warns when the active key is 12 months old. The key admin keeps `keys.json.bak-N` copies for undo; they hold key material, delete them after confirming.
 
+## Repairing a removed key
+
+**How you notice:** Administration > Security > Encryption keys shows a red message naming the key, the administrator gets the alert "Stored secrets cannot be opened: a key is missing" after the nightly run, and `sudo -u www-data php scripts/keys_cli.php status --inventory` (in the app folder) lists the values under a key that the file does not hold.
+
+**Keep every older copy of the key file.** The key is in one of these: your copy off the server; `/etc/rivetit/keys.json.bak-<n>`, which the key panel and `keys_cli.php` write before every change; `keys.json.pre-restore-<time>`, which a restore writes. To see which copy holds key `k1`: `sudo grep -l '"k1"' /etc/rivetit/keys.json.*`
+
+**Put the key back** (on the server, as root; it runs no application code). Change the three values on the first line: the key file, the older copy, and the key id from the message.
+
+<!-- repair-script -->
+```bash
+sudo python3 -I - /etc/rivetit/keys.json /root/keys-copy.json k1 <<'REPAIR'
+import json, os, sys, tempfile
+now, old, kid = sys.argv[1:]
+
+def read(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f:
+        return f.read(65536)
+
+data = read(now)
+ring = json.loads(data)
+source = json.loads(read(old))
+if kid in ring['keys']:
+    sys.exit('Key %s is already in the key file. Nothing was changed.' % kid)
+if kid not in source['keys']:
+    sys.exit('Key %s is not in %s. Nothing was changed.' % (kid, old))
+ring['keys'][kid] = source['keys'][kid]
+info = os.stat(now)
+with os.fdopen(os.open(now + '.before-repair', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+    f.write(data)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(now))
+with os.fdopen(fd, 'w') as f:
+    if os.geteuid() == 0:
+        os.fchown(f.fileno(), info.st_uid, info.st_gid)
+    os.fchmod(f.fileno(), 0o640)
+    f.write(json.dumps(ring, indent=4) + '\n')
+    f.flush()
+    os.fsync(f.fileno())
+os.rename(tmp, now)
+print('Key %s is back. The file as it was: %s.before-repair' % (kid, now))
+REPAIR
+```
+
+Then reload Administration > Security: the message is gone. Run the rewrap until it moves nothing, and only then retire a key. Save the key file off the server again, and delete the `.before-repair` file.
+
 ## Credential vault v3 (flag off by default)
 
 Order: key file -> `rewrap_cli.php` -> `vault_v3_cli.php prepare` (data key, wrapped by the key file; needs the canonical vault key) -> `rewrap_cli.php --vault --dry-run` -> `rewrap_cli.php --vault` -> `vault_v3_cli.php enable`.

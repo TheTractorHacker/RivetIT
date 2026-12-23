@@ -162,6 +162,24 @@ final class RewrapService
         return ['sources' => $per, 'totals' => $totals, 'skipped_cleartext' => $skipped];
     }
 
+    /**
+     * Keys that stored values name and the key file does not hold.
+     *
+     * @return array<string,int> kid => number of values
+     */
+    public function missingKeys(?array $inventory = null): array
+    {
+        $ring = KeyStore::load()->ring;
+        $missing = [];
+        foreach (($inventory ?? $this->inventory())['totals'] as $label => $n) {
+            if (str_starts_with($label, 'v3:') && !$ring->has(substr($label, 3))) {
+                $missing[substr($label, 3)] = (int) $n;
+            }
+        }
+
+        return $missing;
+    }
+
     public function plan(?array $inventory = null): RotationPlan
     {
         $inventory ??= $this->inventory();

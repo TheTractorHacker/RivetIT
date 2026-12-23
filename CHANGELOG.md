@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says how to put it back. If you have ever retired a key, look at that page after updating.
 - **Encryption keys:** the rewrap and the per-key use count now cover every value sealed under the key file. Run the rewrap again before retiring an old key.
 - **Web server routes:** `apply-web-routes.sh --install-root-copy` was removed and now changes nothing. The routes tool is part of the root-owned copy of the tools, which replaces a copy the old option made (docs/DEPLOYMENT.md, "Running the server tools as root").
 - **Older root tools:** tools installed from 26.10.91 or earlier cannot refresh themselves with `update.sh --refresh-tooling` on the standard git of Ubuntu 22.04 and 24.04. The Update and Backup pages now show the fresh-download commands for them instead.
