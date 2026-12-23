@@ -5,6 +5,8 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
+- **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says what to keep until it can be repaired. If you have ever retired a key, look at that page after updating.
 - **Encryption keys:** new server tool `deploy/keys.sh` creates, adds, activates and retires keys without running application code as root. It keeps a copy of the previous file, puts it back if the app can no longer open a stored secret, and prints no key.
 - **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and `deploy/keys.sh restore-key` puts it back from an older copy of the key file. If you have ever retired a key, look at that page after updating.
 - **Automatic tool refresh:** a copy of the tools with a file missing is completed on the next run, also when the version is unchanged, and `--status` says `incomplete` until then. The server tools also check who owns their `lib/` folder before running as root.

@@ -221,13 +221,16 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
             </div>
 
             <div class="form-group">
+                <?php require_once __DIR__ . '/../includes/security_crypto.php';
+                $login_key_unreadable = secUnreadable(mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_login_key_secret FROM settings WHERE company_id = 1"))[0] ?? ''); ?>
                 <label>Login key secret value <small class="text-secondary">(This must be provided in the URL as /login.php?key=<?php echo nullable_htmlentities($config_login_key_secret)?>)</small></label>
                 <div class="input-group">
                     <div class="input-group-prepend">
                         <span class="input-group-text"><i class="fa fa-fw fa-key"></i></span>
                     </div>
-                    <input type="text" class="form-control" name="config_login_key_secret" pattern="\w{3,99}" placeholder="Something really easy for techs to remember: e.g. MYSECRET" value="<?php echo nullable_htmlentities($config_login_key_secret); ?>">
+                    <input type="text" class="form-control" name="config_login_key_secret" pattern="\w{3,99}" placeholder="<?php echo $login_key_unreadable ? 'Stored, but can\'t be read' : 'Something really easy for techs to remember: e.g. MYSECRET'; ?>" value="<?php echo nullable_htmlentities($config_login_key_secret); ?>">
                 </div>
+                <?php if ($login_key_unreadable) { ?><small class="form-text text-danger">The stored secret can't be read. It is kept while this field stays empty; type a secret to replace it.</small><?php } ?>
             </div>
 
             <div class="form-group">

@@ -25,6 +25,15 @@ if (!function_exists('secIsWrapped')) {
         return $stored !== null && (str_starts_with($stored, 'v3:') || str_starts_with($stored, 'ENC2:') || str_starts_with($stored, 'ENC:'));
     }
 
+    /**
+     * A stored value that is there but cannot be opened (its key is missing, or it is damaged). A form shows it as such, and saving an empty
+     * field keeps it as it is: the value may open again once the key is back.
+     */
+    function secUnreadable(?string $stored): bool
+    {
+        return $stored !== null && $stored !== '' && decryptSetting($stored) === '';
+    }
+
     /** True when a settings key is configured, so wrapping is possible. */
     function secSettingsKeyAvailable(): bool
     {
