@@ -143,6 +143,29 @@ function rivetSecAppsRows(array $items, array $computers): array
     return $rows;
 }
 
+/**
+ * The rows of the list as this person sees them, with their computers. Core's department scope: null means no limit, which includes computers without a department.
+ *
+ * @param array<string,mixed>|null $data rivetSecAppsData() when it was already read
+ * @return array{rows:list<array<string,mixed>>,all:array<int,array<string,mixed>>,computers:array<string,mixed>}
+ */
+function rivetSecAppsBuild(array $ctx, array $clients, int $clientId, ?array $data = null): array
+{
+    $data ??= rivetSecAppsData($ctx, $clientId);
+    $visible = rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
+    $computers = rivetSecAppsComputers($ctx['mysqli'], $data['items'], $clientId > 0 ? [$clientId] : ($visible === null ? null : array_keys($clients)));
+    $all = [];
+    $rows = [];
+    foreach (rivetSecAppsRows($data['items'], $computers) as $i) {
+        $i['_hosts'] = implode(' ', array_column($i['_computers'], 'hostname'));
+        $i['_severity'] = RIVET_SEC_APP_SEVERITY[$i['rank']] ?? 'info';
+        $all += $i['_computers'];
+        $rows[] = $i;
+    }
+
+    return ['rows' => $rows, 'all' => $all, 'computers' => $computers];
+}
+
 function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
 {
     $page = '/agent/security_apps.php';
@@ -164,17 +187,7 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
     foreach ($data['notes'] as $n) {
         $o .= '<div class="alert alert-info py-2" role="status">' . rmmH($n) . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php">Endpoint agent settings</a>' : '') . '</div>';
     }
-    // Core's department scope for this user: null means no limit, which includes computers without a department
-    $visible = rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
-    $computers = rivetSecAppsComputers($ctx['mysqli'], $data['items'], $clientId > 0 ? [$clientId] : ($visible === null ? null : array_keys($clients)));
-    $all = [];
-    $rows = [];
-    foreach (rivetSecAppsRows($data['items'], $computers) as $i) {
-        $i['_hosts'] = implode(' ', array_column($i['_computers'], 'hostname'));
-        $i['_severity'] = RIVET_SEC_APP_SEVERITY[$i['rank']] ?? 'info';
-        $all += $i['_computers'];
-        $rows[] = $i;
-    }
+    ['rows' => $rows, 'all' => $all, 'computers' => $computers] = rivetSecAppsBuild($ctx, $clients, $clientId, $data);
     $atleast = $computers['cut'] !== [] ? 'at least ' : '';
     if ($rows !== []) {
         $crit = count(array_filter($rows, static fn (array $x): bool => $x['rank'] === 4));
@@ -197,13 +210,16 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
                 . '<button type="submit" name="action" value="approve" class="btn btn-sm btn-outline-success" data-rmm-confirm="' . rmmH('Approve "' . $x['name'] . '" on every device ' . $scopeWord . ' that lists it? Nothing is installed by approving; installation follows each device\'s patch policy.') . '" data-rmm-confirm-label="Approve">Approve</button></form>';
         };
     }
-    $o .= rivetSecList([
+    $manage = in_array('updates', array_column($rows, 'source'), true) && rivetRmmPatPerm($ctx['mysqli'], $ctx['uid'])['manage'];
+    $list = [
         'base' => $page, 'keep' => ['client_id' => $clientId], 'rows' => $rows, 'sort' => ['severity', 'DESC'], 'per' => 25, 'search_hint' => 'Search apps, updates, computers',
-        'cols' => [
+        'cols' => ($manage ? ['pick' => ['label' => 'Select', 'class' => 'secx-pick', 'cell' => static fn (array $x): string => $x['source'] === 'updates'
+            ? '<input type="checkbox" class="form-check-input" form="secapps-bulk" name="ids[]" value="' . rmmH($x['key']) . '" data-secapps="' . rmmH(implode(',', array_keys($x['_computers']))) . '" aria-label="' . rmmH('Select ' . $x['name']) . '">'
+            : '<span class="text-muted" title="Rivet cannot update this app itself yet"><i class="fas fa-minus" aria-hidden="true"></i><span class="visually-hidden">' . rmmH($x['name'] . ' cannot be selected: Rivet cannot update this app itself yet') . '</span></span>']] : []) + [
             'severity' => ['label' => 'Severity', 'sort' => static fn (array $x): int => ($x['exploited'] ? 10 : 0) + $x['rank'], 'cell' => static fn (array $x): string => $x['rank'] > 0 ? rivetSecSevPill($x['_severity']) : '<span class="text-muted">-</span>'],
             'name' => ['label' => 'App or update', 'sort' => 'name', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH($x['name'])
                 . ($x['exploited'] ? ' <span class="badge text-bg-danger">Exploited now</span>' : '')
-                . '<div class="small text-muted">' . rmmH(implode(' · ', array_filter([$x['ref'], $x['reboot'] ? 'Needs a restart' : '']))) . '</div>'],
+                . '<div class="small text-muted">' . rmmH(implode(' · ', array_filter([$x['ref'], $x['reboot'] ? 'Needs a restart' : '', $manage && $x['source'] !== 'updates' ? 'Cannot be updated from here yet' : '']))) . '</div>'],
             'computers' => ['label' => 'Computers', 'sort' => 'computers', 'cell' => static fn (array $x): string => ($x['atleast'] ? '<span class="small text-muted">at least</span> ' : '') . '<strong>' . (int) $x['computers'] . '</strong>'],
             'source' => ['label' => 'Source', 'sort' => 'source', 'cell' => static fn (array $x): string => rmmH(RIVET_SEC_APP_SOURCES[$x['source']])],
         ] + ($approve === null ? [] : ['actions' => ['label' => '', 'class' => 'text-end', 'cell' => $approve]]),
@@ -229,7 +245,24 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
             return $li === '' ? '<p class="text-muted mb-0">The computer list was cut off before this row.</p>' : '<ul class="secx-hosts">' . $li . '</ul>' . ($more > 0 ? '<p class="small text-muted mb-0">And ' . $more . ' more.</p>' : '');
         },
         'empty' => ['check-circle', 'Nothing reported', 'No computer has reported a missing update or a vulnerable application. A computer that has not been scanned yet is not counted, so this does not mean every computer is up to date.'],
-    ]);
+    ];
+    if ($manage) {
+        require_once __DIR__ . '/security_apps_bulk.php';
+        $run = rivetSecListRun($list);
+        $filter = ['q' => $run['q'], 'severity' => (string) ($run['active']['severity'] ?? ''), 'source' => (string) ($run['active']['source'] ?? '')];
+        $matching = rivetSecAppsChosen($rows, [], true, $filter);
+        if ($matching !== []) {
+            $reach = [];
+            foreach ($matching as $x) {
+                $reach += $x['_computers'];
+            }
+            $o .= rivetSecAppsBar($ctx, $clientId, count($matching), count($reach), $filter);
+        }
+    }
+    $o .= rivetSecList($list);
+    if ($manage && in_array('vulns', array_column($rows, 'source'), true)) {
+        $o .= '<p class="small text-muted mt-2">Known-vulnerability rows cannot be selected: Rivet cannot update those applications itself yet. Update them on the computer or with a software deployment.</p>';
+    }
 
     $vulnCut = count(array_filter($data['items'], static fn (array $x): bool => $x['source'] === 'vulns')) >= 100;
 
