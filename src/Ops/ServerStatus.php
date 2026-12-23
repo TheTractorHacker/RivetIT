@@ -184,6 +184,11 @@ final class ServerStatus
                 return self::c('ok', 'Off-site copy', 'Marked as made outside RivetIT (Administration → Backups).');
             }
 
+            $failure = \ITFlow\Recovery\OffsiteStatus::lastFailure($this->db);
+            if (($failure['reason'] ?? '') === \ITFlow\Recovery\OffsiteStatus::NO_UPLOADS_REASON) {
+                return self::c('warn', 'Off-site copy', 'The newest off-site copy does not hold the files in uploads/. See Administration → Backups.');
+            }
+
             return \ITFlow\Recovery\OffsiteStatus::hasRecentCopy($this->db)
                 ? self::c('ok', 'Off-site copy', 'A backup was copied off this server in the last ' . \ITFlow\Recovery\OffsiteStatus::RECENT_DAYS . ' days.')
                 : self::c('warn', 'Off-site copy', 'Backups are only on this server, so losing it loses them too. Set up off-site storage in Administration → Backups, or say there that you copy them yourself.');

@@ -280,7 +280,7 @@ see `--help` for the full list.
 ## Uploads on another disk
 
 `uploads/` must be a real folder, not a link: `restore.sh` and `restore_admin_zip.sh` refuse a linked one, and `backup.sh` leaves its files out
-and reports the backup as failed. To keep the files on another disk, mount a folder of that disk at `uploads/` with a bind mount. As root, for an
+and reports the backup as failed. A linked `backups/` folder is refused: no backup is made. To keep the files on another disk, mount a folder of that disk at `uploads/` with a bind mount. As root, for an
 app in `/var/www/rivetit.example.com` and the new disk at `/mnt/data`:
 
 ```bash
@@ -299,8 +299,8 @@ Check that the files are there and the app opens them, then delete `/root/riveti
 ## When uploads cannot be replaced
 
 A restore removes what is in `uploads/` and copies the backup's files, as the web server account. It stops before anything changes when a
-**folder** inside `uploads/` belongs to another account, or something there is marked immutable or append-only. Put the whole folder aside
-and create a new one (as root; keep the old one outside the web folder):
+**folder** inside `uploads/` belongs to another account, a file or folder there cannot be read by the web server account, or something is marked
+immutable or append-only. Give an unreadable one back to the web server account, or put the whole folder aside and create a new one (as root; keep the old one outside the web folder):
 
 ```bash
 app=/var/www/rivetit.example.com

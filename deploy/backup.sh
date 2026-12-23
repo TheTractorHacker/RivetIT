@@ -260,7 +260,7 @@ write_settings_key_file() {
 # touches files matching this script's own backup-*.enc naming, so the two
 # features coexist without either one deleting the other's files.
 cleanup_old_backups() {
-    info "Enforcing retention: removing backup-*.enc older than ${RETENTION_DAYS} day(s) from ${DEST}..."
+    info "Enforcing retention: removing backup-*.enc older than ${RETENTION_DAYS} day(s) from ${DEST_SHOWN:-${DEST}}..."
     local -a deleted=()
     # IT-RT15: a run of refused nightly dumps used to age out every restorable archive (retention counted age only). The newest archive that is NOT marked
     # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
@@ -325,7 +325,8 @@ do_backup() {
     local start_ts end_ts duration
     start_ts="$(date +%s)"
 
-    mkdir -p "${DEST}"
+    rivetit_in_dir "${APP_DIR}" "${DEST}" true \
+        || die "Cannot use ${DEST} for backups: it, or a folder above it inside ${APP_DIR}, is a link or not a folder. To keep backups on another disk, use a bind mount or --dest=<folder outside the application>. No backup was made."
 
     # Everything root writes while the backup runs goes into a fresh, root-only staging directory INSIDE ${DEST} (same filesystem, so the
     # final names are published with an atomic rename). ${DEST} is normally writable by the web user, and the intermediate names are
@@ -523,6 +524,9 @@ EOF
     size_human="$(du -h "${encrypted}" | awk '{print $1}')"
 
     BACKUP_RESULT_FILE="${encrypted}"
+    # root's own copy, in the staging folder: the checksum, the report and the off-site copy use this one, not the published name
+    # shellcheck disable=SC2034  # read by lib/backup_extras.sh
+    BACKUP_OWN_FILE="${staged_enc}"
     if [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
         error "Backup written WITHOUT uploads/: ${encrypted} (${size_human}, ${duration}s). ${BACKUP_UPLOADS_ERROR}"
     else
@@ -536,7 +540,8 @@ EOF
         # older archives may be the only ones that hold the files
         warn "Retention skipped: this backup has no uploads/, so older backups are kept."
     else
-        cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
+        # from inside the folder, by plain name (rivetit_in_dir): a folder put in its place meanwhile is not touched
+        rivetit_in_dir "${APP_DIR}" "${DEST}" rivetit_by_name cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
     fi
 }
 
