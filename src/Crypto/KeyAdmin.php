@@ -146,6 +146,7 @@ final class KeyAdmin
         if ($kid === $state->ring->activeKid()) {
             throw new \RuntimeException('The active key cannot be retired; make another key active and rewrap first.');
         }
+        self::refuseVaultKey($kid);
         $uses = (int) ($usage[$kid] ?? 0);
         if ($uses > 0 && !$force) {
             throw new \RuntimeException($uses . ' stored value(s) still use key "' . $kid . '"; run the rewrap until it reports 0 rewrapped, then retire it.');
@@ -153,6 +154,26 @@ final class KeyAdmin
         self::replace($state, $state->ring->without($kid));
 
         return ['kid' => $kid, 'retired' => true, 'values_left_unreadable' => $uses];
+    }
+
+    /**
+     * No caller and no --force retires the key that wraps the vault's data key. Fails closed when the database cannot be asked.
+     */
+    private static function refuseVaultKey(string $kid): void
+    {
+        $db = $GLOBALS['mysqli'] ?? null;
+        if (!$db instanceof \mysqli) {
+            throw new \RuntimeException('The database is not available to check the vault key; nothing was retired.');
+        }
+        try {
+            $column = $db->query("SHOW COLUMNS FROM settings LIKE 'config_vault_dek_wrap'");
+            $row = $column && $column->num_rows > 0 ? $db->query('SELECT config_vault_dek_wrap AS w FROM settings WHERE company_id = 1')->fetch_assoc() : null;
+        } catch (\Throwable) {
+            throw new \RuntimeException('The vault key could not be checked in the database; nothing was retired.');
+        }
+        if (str_starts_with((string) ($row['w'] ?? ''), 'v3:' . $kid . ':')) {
+            throw new \RuntimeException('The credential vault\'s data key is sealed with key "' . $kid . '"; run the rewrap until it reports 0 rewrapped, then retire it.');
+        }
     }
 
     /**
