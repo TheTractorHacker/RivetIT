@@ -129,7 +129,9 @@ final class BackupStatus
         $offsite = $r['offsite'] ?? null;
         self::finish($db, $id, $r);
         if (is_string($offsite)) {   // IT-RT14: whatever ok is (a refused dump is ok=0 and its off-site copy can fail too)
-            self::noteOffsite($db, (string) ($r['file'] ?? ''), $offsite);
+            require_once __DIR__ . '/OffsiteStatus.php';   // some callers load these classes by file
+            $reason = OffsiteStatus::storedReason($offsite) === OffsiteStatus::NO_UPLOADS_REASON ? OffsiteStatus::NO_UPLOADS_REASON : null;
+            self::noteOffsite($db, (string) ($r['file'] ?? ''), $offsite, self::OFFSITE_KEY_SCRIPT, $reason);
         }
 
         return $id;

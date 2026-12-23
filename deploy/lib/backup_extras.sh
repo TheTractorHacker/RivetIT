@@ -10,6 +10,7 @@ source "${SCRIPT_DIR}/lib/offsite.sh"
 
 BACKUP_STARTED_TS="$(date +%s)"
 BACKUP_RESULT_FILE=""
+BACKUP_OWN_FILE=""   # set by backup.sh: the archive in root's staging folder
 BACKUP_STATUS_SENT=0
 # IT-RT17: where the shared log ended when THIS run started (an early failure never reaches the log, so the last [FAIL] line in it belongs to an older run)
 BACKUP_LOG_OFFSET="$(stat -c '%s' -- "${LOG_FILE:-/nonexistent}" 2>/dev/null || echo 0)"
@@ -86,10 +87,11 @@ backup_postgres_dump() {
     return 0
 }
 
-# backup_write_checksum <encrypted-file>: writes <file>.sha256 ("<hash>  <name>", readable by sha256sum -c) and prints the hash.
+# backup_write_checksum <own-file> <published-file>: writes <published-file>.sha256 ("<hash>  <name>", readable by sha256sum -c) from root's own
+# copy of the archive, keeps the same file next to that copy (for the off-site push) and prints the hash.
 backup_write_checksum() {
-    local enc="$1" hash
-    hash="$(sha256sum "${enc}" | awk '{print $1}')"
+    local own="$1" enc="${2:-$1}" hash
+    hash="$(sha256sum "${own}" | awk '{print $1}')"
     # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
     # is replaced, never written through (IT-DS-twin-R11).
     local tmp sroot
@@ -97,12 +99,16 @@ backup_write_checksum() {
     tmp="$(mktemp -p "${sroot}" .sha.XXXXXXXX)"
     printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
     chmod 600 "${tmp}"
-    rivetit_publish "${tmp}" "${enc}.sha256"; rm -f -- "${tmp}"
+    rivetit_publish "${tmp}" "${enc}.sha256"
+    if [[ "${own}" != "${enc}" ]]; then mv -f -- "${tmp}" "${own}.sha256"; else rm -f -- "${tmp}"; fi
     printf '%s' "${hash}"
 }
 
 # backup_cleanup_checksums: remove .sha256 files whose archive retention has already removed.
-backup_cleanup_checksums() {
+backup_cleanup_checksums() {   # from inside the folder, by plain name (rivetit_in_dir)
+    rivetit_in_dir "${APP_DIR:-}" "${DEST}" rivetit_by_name _backup_cleanup_checksums_here
+}
+_backup_cleanup_checksums_here() {
     local s
     while IFS= read -r -d '' s; do
         [[ -f "${s%.sha256}" ]] || rm -f -- "${s}"
@@ -121,9 +127,10 @@ backup_report_status() {
     if [[ "${ok}" == "1" && -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then ok=0; err="${BACKUP_DUMP_CHECK_ERROR}"; fi
     if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then ok=0; err="${err:+${err} }${BACKUP_UPLOADS_ERROR}"; fi
     local -a args=(--app-dir="${APP_DIR}" --ok="${ok}" --started="${BACKUP_STARTED_TS}")
-    if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
-        size="$(stat -c '%s' "${BACKUP_RESULT_FILE}")"
-        sha="$(awk '{print $1}' "${BACKUP_RESULT_FILE}.sha256" 2>/dev/null || true)"
+    local own="${BACKUP_OWN_FILE:-${BACKUP_RESULT_FILE}}"
+    if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${own}" ]]; then
+        size="$(stat -c '%s' "${own}")"
+        sha="$(awk '{print $1}' "${own}.sha256" 2>/dev/null || true)"
         args+=(--file="$(basename "${BACKUP_RESULT_FILE}")" --size="${size}" --sha256="${sha}")
         # What this run really contained and did (RivetCore compliance backup facts): the archive is a .enc written by openssl, so every file of it is
         # encrypted; the PostgreSQL store only when its dump is really inside.
@@ -162,10 +169,10 @@ backup_exit_hook() {
 # An off-site failure never deletes or hides the good local archive; it is recorded and makes the script exit non-zero (3) so the
 # systemd unit shows as failed.
 backup_post_steps() {
-    local rc=0 encrypted="${BACKUP_RESULT_FILE}"
-    [[ -f "${encrypted}" ]] || return 0
-    backup_write_checksum "${encrypted}" >/dev/null
-    backup_cleanup_checksums
+    local rc=0 encrypted="${BACKUP_RESULT_FILE}" own="${BACKUP_OWN_FILE:-${BACKUP_RESULT_FILE}}"
+    [[ -f "${own}" ]] || return 0
+    backup_write_checksum "${own}" "${encrypted}" >/dev/null
+    backup_cleanup_checksums || warn "Could not clean up old checksum files in ${DEST}."
     success "Checksum file written: ${encrypted}.sha256"
 
     if [[ "${OFFSITE_ENABLED}" -eq 1 ]]; then
@@ -175,11 +182,13 @@ backup_post_steps() {
             rc=3
         else
             info "Copying to off-site destination (${OFFSITE_METHOD})..."
-            if BACKUP_OFFSITE_RESULT="$(offsite_push "${encrypted}" "${encrypted}.sha256")"; then
+            if BACKUP_OFFSITE_RESULT="$(offsite_push "${own}" "${own}.sha256")"; then
                 success "Off-site: ${BACKUP_OFFSITE_RESULT}"
                 local days="${OFFSITE_RETENTION_OVERRIDE:-${OFFSITE_RETENTION_DAYS:-${RETENTION_DAYS}}}" removed
                 if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then
                     warn "Off-site retention skipped: this backup has no uploads/, so older copies are kept."
+                    # recorded as a problem: what is off-site does not hold the files (src/Recovery/OffsiteStatus.php reads this wording)
+                    BACKUP_OFFSITE_RESULT="failed: uploads/ is not in this backup; only the database was copied off-site"
                 else
                     removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
                     info "Off-site retention (${days} days): ${removed:-nothing to remove}"

@@ -401,7 +401,9 @@ final class RestoreDrill
 
         return ['sql_file' => $sqlFile, 'sql_bytes' => (int) filesize($sqlFile), 'sha_db' => $sha, 'sha_uploads' => null, 'parsed' => $parsed,
             'snapshot' => is_array($snapshot) ? $snapshot : [], 'archive_note' => 'decrypted and unpacked ' . ($result['backup_file'] ?? 'archive'),
-            'uploads_check' => DrillVerifier::checkUploads($count, count($sample), $bad, $this->liveHasUploads()), 'manifest' => $manifest];
+            'uploads_check' => is_dir($upDir) ? DrillVerifier::checkUploads($count, count($sample), $bad, $this->liveHasUploads())
+                : DrillVerifier::check('uploads', 'Uploads archive', DrillVerifier::FAIL, 'this backup holds no uploads/ folder: the files are not in it'),
+            'manifest' => $manifest];
     }
 
     /** Same value as backup_settings_key_fingerprint() (admin/post/backup.php) and deploy/backup.sh. */

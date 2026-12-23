@@ -716,9 +716,9 @@ setup_upload_dirs() {
     local d
     # Only the folders: set_file_permissions() adds the index.php placeholders once the tree belongs to the web user.
     for d in "${UPLOAD_SUBDIRS[@]}"; do
-        mkdir -p "${APP_DIR}/uploads/${d}"
+        rivetit_in_dir "${APP_DIR}" "${APP_DIR}/uploads/${d}" true || die "Cannot create ${APP_DIR}/uploads/${d}: it, or a folder above it, is a link or not a folder."
     done
-    mkdir -p "${APP_DIR}/backups"
+    rivetit_in_dir "${APP_DIR}" "${APP_DIR}/backups" true || die "Cannot create ${APP_DIR}/backups: it is a link or not a folder."
 }
 
 # IT-RT18: config.php is made 640 by the web user itself (setup_cli.php already created it www-data-owned): root never chmod/chowns a name the web

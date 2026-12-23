@@ -297,8 +297,9 @@ elif [[ -n "${RMM_PIN_BACKUP}" || -n "${RMM_PIN_RESTORE}" ]]; then
 fi
 if [[ -n "${rmm_src_dir}" ]]; then
     for n in "${RMM_NAMES[@]}"; do [[ -f "${rmm_src_dir}/${n}" && ! -L "${rmm_src_dir}/${n}" ]] || { echo "ERROR: ${rmm_src_dir}/${n} is missing or a symlink." >&2; exit 1; }; done
-    rm -rf "${DEST}/rmm.new"; install -d -m 0755 "${DEST}/rmm.new"
-    for n in "${RMM_NAMES[@]}"; do install -m 0755 -- "${rmm_src_dir}/${n}" "${DEST}/rmm.new/${n}"; done
+    # private until the copy has been checked
+    rm -rf "${DEST}/rmm.new"; install -d -m 0700 "${DEST}/rmm.new"
+    for n in "${RMM_NAMES[@]}"; do install -m 0600 -- "${rmm_src_dir}/${n}" "${DEST}/rmm.new/${n}"; done
     # Hash the COPY (what will be executed), never the source after the fact.
     hb="$(rmm_hash "${DEST}/rmm.new/rmm-postgres-backup.sh")"; hr="$(rmm_hash "${DEST}/rmm.new/rmm-postgres-restore.sh")"
     if [[ -n "${RMM_PIN_BACKUP}" && ( "${hb}" != "${RMM_PIN_BACKUP}" || "${hr}" != "${RMM_PIN_RESTORE}" ) ]]; then
@@ -306,6 +307,8 @@ if [[ -n "${rmm_src_dir}" ]]; then
         echo "ERROR: the application's RMM PostgreSQL scripts do not match the pinned sha256 (backup ${hb}, restore ${hr}). Nothing installed; the vendor tree may have been modified." >&2; exit 1
     fi
     printf '%s  %s\n%s  %s\n' "${hb}" rmm-postgres-backup.sh "${hr}" rmm-postgres-restore.sh > "${DEST}/rmm.new/MANIFEST.sha256"; chmod 0644 "${DEST}/rmm.new/MANIFEST.sha256"
+    for n in "${RMM_NAMES[@]}"; do chmod 0755 "${DEST}/rmm.new/${n}"; done
+    chmod 0755 "${DEST}/rmm.new"
     if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/rmm.new"; fi
     rm -rf "${DEST}/rmm.old"; [[ -d "${DEST}/rmm" ]] && mv "${DEST}/rmm" "${DEST}/rmm.old"
     mv "${DEST}/rmm.new" "${DEST}/rmm"; rm -rf "${DEST}/rmm.old"
