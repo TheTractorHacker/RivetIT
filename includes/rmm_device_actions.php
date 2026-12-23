@@ -23,7 +23,7 @@ const RIVET_RMM_BULK_DEVICE_MAX = 500;
 
 /** The label and help text of the installer option (RivetCore docs/modules/rmm.md, "Installer option: managed by another RMM"). */
 const RIVET_RMM_MANAGED_EXTERNALLY_LABEL = 'Managed by another RMM';
-const RIVET_RMM_MANAGED_EXTERNALLY_HELP = 'The computers this installer enrolls are already managed by another RMM or patch tool. RivetIT will monitor them and collect inventory, but will not install patches, deploy software or make other automatic changes on them. Scripts you run or schedule still run on them. You can change this per computer later.';
+const RIVET_RMM_MANAGED_EXTERNALLY_HELP = 'The computers this installer enrolls are already managed by another RMM or patch tool. RivetIT will monitor them and collect inventory, and will not run automatic updates, software installs or policy scripts on them. Scripts you start or schedule, and automation rules that run a script, do run on them. You can change this per computer later.';
 
 /** Said first by every move / bulk path while the module is switched off (Core's visibleDevice() would answer a bare 404). Status code style of agent/post/rmm_installer.php. */
 const RIVET_RMM_MODULE_OFF_MESSAGE = 'Remote management is turned off.';
@@ -32,8 +32,8 @@ const RIVET_RMM_MODULE_OFF_MESSAGE = 'Remote management is turned off.';
 const RIVET_RMM_MOVE_CONFIRM_TEXT = 'The computer\'s agent and its credential stay the same. It keeps reporting without being reinstalled. Its open alerts, queued jobs, patch and software state and history move to the new department, and technicians of the old department will no longer see it.';
 
 /** The confirmation of the bulk switch (turning it on). */
-const RIVET_RMM_BULK_MANAGED_CONFIRM_ON = 'This stops patch installs, software deployment and other automatic changes on those computers and cancels their queued automated jobs. Monitoring and inventory continue.';
-const RIVET_RMM_BULK_MANAGED_CONFIRM_OFF = 'RivetIT automation (patch installs, software deployment and other automatic changes) is switched back on for those computers.';
+const RIVET_RMM_BULK_MANAGED_CONFIRM_ON = 'This stops automatic updates, software installs and policy scripts on those computers and cancels their queued automatic jobs. Scripts you start or schedule, and automation rules that run a script, still run. Monitoring and inventory continue.';
+const RIVET_RMM_BULK_MANAGED_CONFIRM_OFF = 'Automatic updates, software installs and policy scripts are switched back on for those computers.';
 
 /**
  * Did the form tick "Managed by another RMM"? Only the exact value "1" counts, so a missing, empty or odd value is "off" (the default).

@@ -280,7 +280,7 @@ ob_start();
                         <input class="form-check-input" type="checkbox" role="switch" id="asset-edit-automation-disabled" data-device-id="<?= (int) $rmm_automation_device_id ?>"<?= $rmm_automation_disabled ? ' checked' : '' ?>>
                         <label class="form-check-label" for="asset-edit-automation-disabled">Another tool already manages this device (RMM)</label>
                     </div>
-                    <div class="form-text" id="asset-edit-automation-help">Turns off scheduled patch installs, software deployment and other automatic changes on this device. Scripts you run or schedule still run (each schedule has its own setting). Saves immediately.</div>
+                    <div class="form-text" id="asset-edit-automation-help">Automatic updates, software installs and policy scripts do not run on this device. Scripts you start or schedule, and automation rules that run a script, do run on it (each schedule has its own setting). Saves immediately.</div>
                 </div>
                 <?php } ?>
 
