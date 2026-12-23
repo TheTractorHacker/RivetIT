@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ITFlow\Core\Adapter\Endpoint;
 
 use RivetCore\Database\DatabaseInterface;
+use RivetCore\Rmm\Contracts\RmmArchivedClientsInterface;
 use RivetCore\Rmm\Contracts\RmmTenancyInterface;
 
 /**
@@ -12,7 +13,7 @@ use RivetCore\Rmm\Contracts\RmmTenancyInterface;
  * ITFlow\EndpointAgent\Authz::clientScopeSql(): administrators and users without any user_client_permissions row see every client;
  * anyone else sees the clients listed for them.
  */
-final class EndpointTenancy implements RmmTenancyInterface
+final class EndpointTenancy implements RmmTenancyInterface, RmmArchivedClientsInterface
 {
     public function __construct(private DatabaseInterface $database)
     {
@@ -46,6 +47,12 @@ final class EndpointTenancy implements RmmTenancyInterface
         $row = $this->database->fetchOne('SELECT client_name FROM clients WHERE client_id = ? AND client_archived_at IS NULL', [$clientId]);
 
         return $row === null ? null : (string) $row['client_name'];
+    }
+
+    /** Archived departments: Core then leaves their computers out of schedules, runs on a target, patch lists and automatic updates. */
+    public function archivedClientIds(): array
+    {
+        return array_map(static fn (array $r): int => (int) $r['client_id'], $this->database->fetchAll('SELECT client_id FROM clients WHERE client_archived_at IS NOT NULL'));
     }
 
     public function locationInClient(int $locationId, int $clientId): bool

@@ -530,6 +530,22 @@ device check whose key contains `postgres` or `pg_`; a script for it is in `docs
 
 **Not proven / not included.** Only apt scanning has been proven on real servers; dnf, yum and zypper results are unverified. RivetMSP does not have the page yet.
 
+## 27. Windows Fast Startup and schedules that run when a computer starts
+
+A schedule with "Also run it when a computer starts" learns of a start from the restart it sees (the computer's uptime starts again) or, when the computer was silent for 15
+minutes or more, from the silence. Windows **Fast Startup** is the catch: "Shut down" keeps the uptime running, so a computer that was shut down and switched on again within
+15 minutes shows no restart, and one that was off for longer can only be told apart by its silence. When many computers are switched off and on together (a shop that closes, kiosks on one
+switch), their silence looks like an outage, and RivetCore holds those starts back on purpose. The schedule page then says so in a blue box and in Last runs ("Held back", with the reason below it).
+
+To make every start count, turn Fast Startup off on those computers, so that each power-on is a proven restart:
+
+```
+powercfg /h off
+```
+
+Run it in an elevated prompt, or as a script of the library. **It also turns off hibernation** on that computer (the hibernation file is removed). The other way is the Group
+Policy "Require use of fast startup" set to Disabled (Computer Configuration > Administrative Templates > System > Shutdown), which leaves hibernation as it is.
+
 ## Running behind a WAF (Cloudflare managed rules, ModSecurity / OWASP CRS)
 
 Agent traffic is script and command text by design, so a generic WAF reads it as an attack. Seen in practice on Cloudflare (log action "would block"):

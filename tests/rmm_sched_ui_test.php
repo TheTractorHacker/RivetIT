@@ -95,8 +95,8 @@ $spring = new DateTimeImmutable('2027-03-20 12:00:00', new DateTimeZone('UTC'));
 has('a schedule saved in winter opens at the shifted local time', rivetRmmScrScheduleForm($sched, $choices, $scope, 'tok', null, ['group_counts' => $counts, 'now' => $spring]), 'name="at" value="06:00"');
 
 // ---- list and details: local time next to UTC
-t('cadence daily', rivetRmmScrCadence($sched, $winter), 'Every day at 05:00 CST (11:00 UTC)');
-t('cadence weekdays', rivetRmmScrCadence($wk, $winter), 'Every Monday, Wednesday and Friday at 21:00 CST (03:00 UTC)');
+t('cadence daily', rivetRmmScrCadence($sched, $winter), 'Every day at 05:00 CST (stored as 11:00 UTC)');
+t('cadence weekdays', rivetRmmScrCadence($wk, $winter), 'Every Monday, Wednesday and Friday at 21:00 CST (stored as 03:00 UTC)');
 t('cadence other cron unchanged', rivetRmmScrCadence(['kind' => 'cron', 'cron' => '*/15 * * * *'], $winter), 'Every 15 minutes (cron */15 * * * *)');
 t('cadence interval unchanged', rivetRmmScrCadence(['kind' => 'interval', 'interval_s' => 7200], $winter), 'Every 2 hours');
 

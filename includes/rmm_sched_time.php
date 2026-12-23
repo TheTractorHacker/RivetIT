@@ -8,7 +8,7 @@
  * takes, and turns a cron expression of those shapes back into the simple choice. The page and the post handler call these; nothing here talks to the
  * database, so it is unit tested without one.
  *
- * Honest limit: the cron expression is fixed in UTC. The conversion uses the offset in force at the next run, so when daylight saving time starts or ends the
+ * Honest limit (a Core without time zones): the cron expression is fixed in UTC. The conversion uses the offset in force at the next run, so when daylight saving time starts or ends the
  * computers run one hour earlier or later by the wall clock until the time is set again (opening it shows the shifted time). A rule of "which UTC day is it"
  * is handled: a local 01:00 in New York is 06:00 UTC the same day, a local 21:00 is 02:00 UTC the NEXT day, and a weekday list moves with it.
  */
@@ -22,6 +22,25 @@ const RIVET_SCHED_DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thur
 const RIVET_SCHED_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 /** A monthly schedule is offered for days 1 to 28 only: every month has them. */
 const RIVET_SCHED_DOM_MAX = 28;
+
+/**
+ * What a newer RivetCore can do for a schedule (rivet-core #296: `on_start`, `timezone`, `trigger` in runs and history, and `start_notice` / `held_back` for starts held back). Both lists are the ONE place that
+ * names Core's fields, so a change in Core's draft is a change here and nowhere else. The features are found by asking the installed code whether it has them
+ * (a method of the class that does the work), never by a version text, so a Core that lacks them leaves every page exactly as it was.
+ */
+const RIVET_SCHED_CORE_FIELDS = ['on_start' => 'on_start', 'timezone' => 'timezone', 'trigger' => 'trigger', 'start_notice' => 'start_notice', 'held_back' => 'held_back'];
+
+/** Where the short explanation of Windows Fast Startup is (docs/ENDPOINT_AGENT.md, section 27). */
+const RIVET_SCHED_FASTSTART_DOC = 'https://github.com/TheTractorHacker/RivetIT/blob/beta/docs/ENDPOINT_AGENT.md#27-windows-fast-startup-and-schedules-that-run-when-a-computer-starts';
+
+/** @return array{run_on_start:bool,time_zone:bool} what the installed Core's code can do; the database part is checked by the caller (rivetRmmScrScheduleCaps) */
+function rivetSchedCoreCaps(): array
+{
+    return [
+        'run_on_start' => class_exists(\RivetCore\Rmm\Scripts\DeviceStart::class) && method_exists(\RivetCore\Rmm\Settings\RmmSettings::class, 'startSchedules'),
+        'time_zone' => method_exists(CronSchedule::class, 'nextIn') && method_exists(CronSchedule::class, 'zone'),
+    ];
+}
 
 function rivetSchedZone(string $tz): \DateTimeZone
 {
@@ -306,9 +325,9 @@ function rivetSchedWaitWords(int $seconds): string
 }
 
 /** The plain sentence under the form: what runs when, where, and what a computer that is off gets. */
-function rivetSchedSentence(string $when, string $targetPhrase, ?int $waitSeconds): string
+function rivetSchedSentence(string $when, string $targetPhrase, ?int $waitSeconds, bool $onStart = false): string
 {
-    $s = 'Runs ' . $when . ' on ' . $targetPhrase . '.';
+    $s = 'Runs ' . $when . ($onStart ? ', and also when a computer starts,' : '') . ' on ' . $targetPhrase . '.';
     if ($waitSeconds !== null && $waitSeconds > 0) {
         $s .= ' Computers that are off get it when they start, up to ' . rivetSchedWaitWords($waitSeconds) . ' later.';
     }
@@ -317,11 +336,11 @@ function rivetSchedSentence(string $when, string $targetPhrase, ?int $waitSecond
 }
 
 /**
- * The next runs of a cron expression, in the company zone.
+ * The next runs of a cron expression, shown in the company zone. `$cronZone` names the zone the expression is read on (null or UTC: UTC).
  *
  * @return list<\DateTimeImmutable>
  */
-function rivetSchedNextRuns(string $cron, string $tz, int $n = 3, ?\DateTimeImmutable $now = null): array
+function rivetSchedNextRuns(string $cron, string $tz, int $n = 3, ?\DateTimeImmutable $now = null, ?string $cronZone = null): array
 {
     $out = [];
     try {
@@ -331,8 +350,9 @@ function rivetSchedNextRuns(string $cron, string $tz, int $n = 3, ?\DateTimeImmu
     }
     $at = $now ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     $zone = rivetSchedZone($tz);
+    $cz = $cronZone !== null && $cronZone !== 'UTC' && method_exists($c, 'nextIn') ? CronSchedule::zone($cronZone) : null;   // a cron read on a zone's wall clock (Core with time zones)
     for ($i = 0; $i < $n; ++$i) {
-        $next = $c->next($at);
+        $next = $cz !== null ? $c->nextIn($at, $cz) : $c->next($at);
         if ($next === null) {
             break;
         }
@@ -347,11 +367,21 @@ function rivetSchedNextRuns(string $cron, string $tz, int $n = 3, ?\DateTimeImmu
  * The timing part of a schedule post, built on the server from the posted fields. A cron expression is made here for the simple choices; a cron string typed
  * in the form is used only for `when=cron` (Advanced). Old posts without `when` keep their `kind` (interval or cron).
  *
+ * With `$opts['zone']` (a Core that reads a cron on a time zone) the simple choices are saved as the LOCAL cron expression together with the company zone
+ * (`timing['timezone']`), so Core follows daylight saving itself; Advanced reads the cron on the zone chosen in `cron_zone` (`company`, `UTC`, or `keep`, which is
+ * `$opts['keep_zone']`). Without it the timing is exactly what it was: a UTC cron.
+ *
  * @param array<string,mixed> $post
+ * `$opts['local']` (default: the value of `zone`) says whether the simple choices are saved on the local clock; an old UTC schedule that is not moved to local
+ * time keeps `local` false and is saved as a UTC cron, with `timezone` UTC.
+ *
+ * @param array{zone?:bool,local?:bool,keep_zone?:?string} $opts
  * @return array{ok:true,when:string,timing:array<string,mixed>,words:string,utc:?string}|array{ok:false,error:string}
  */
-function rivetSchedTimingFromPost(array $post, string $tz, ?\DateTimeImmutable $now = null): array
+function rivetSchedTimingFromPost(array $post, string $tz, ?\DateTimeImmutable $now = null, array $opts = []): array
 {
+    $zoneMode = !empty($opts['zone']);
+    $local = $zoneMode && ($opts['local'] ?? true);
     $str = static fn (string $k, int $max = 100): string => is_string($post[$k] ?? null) ? mb_substr(trim((string) $post[$k]), 0, $max) : '';
     $when = $str('when', 12);
     if ($when === '') {
@@ -377,13 +407,20 @@ function rivetSchedTimingFromPost(array $post, string $tz, ?\DateTimeImmutable $
             return ['ok' => false, 'error' => 'Enter a cron expression, or choose one of the simple options.'];
         }
 
-        return ['ok' => true, 'when' => 'cron', 'timing' => ['kind' => 'cron', 'cron' => $cron], 'words' => 'on the cron timetable ' . $cron . ' (UTC)', 'utc' => null];
+        $cz = 'UTC';
+        if ($zoneMode) {
+            $pick = $str('cron_zone', 8);
+            $cz = $pick === 'company' ? $tz : ($pick === 'keep' && is_string($opts['keep_zone'] ?? null) && $opts['keep_zone'] !== '' ? (string) $opts['keep_zone'] : 'UTC');
+        }
+
+        return ['ok' => true, 'when' => 'cron', 'timing' => ['kind' => 'cron', 'cron' => $cron] + ($zoneMode ? [RIVET_SCHED_CORE_FIELDS['timezone'] => $cz] : []), 'words' => 'on the cron timetable ' . $cron . ' (' . $cz . ')', 'utc' => null];
     }
-    $built = rivetSchedBuildCron(['mode' => $when, 'at' => $str('at', 8), 'days' => $post['days'] ?? [], 'dom' => (int) $str('dom', 3)], $tz, $now);
+    // a zone-aware Core is given the local expression (no shift: "0 5 * * *" is 05:00 on the company clock) and the zone's name
+    $built = rivetSchedBuildCron(['mode' => $when, 'at' => $str('at', 8), 'days' => $post['days'] ?? [], 'dom' => (int) $str('dom', 3)], $local ? 'UTC' : $tz, $now);
     if (!$built['ok']) {
         return $built;
     }
     $spec = ['mode' => $when, 'at' => sprintf('%02d:%02d', ...(rivetSchedClock($str('at', 8)) ?? [0, 0])), 'days' => rivetSchedDays($post['days'] ?? []), 'dom' => (int) $str('dom', 3)];
 
-    return ['ok' => true, 'when' => $when, 'timing' => ['kind' => 'cron', 'cron' => $built['cron']], 'words' => rivetSchedWhenWords($spec), 'utc' => $built['utc']];
+    return ['ok' => true, 'when' => $when, 'timing' => ['kind' => 'cron', 'cron' => $built['cron']] + ($zoneMode ? [RIVET_SCHED_CORE_FIELDS['timezone'] => $local ? $tz : 'UTC'] : []), 'words' => rivetSchedWhenWords($spec), 'utc' => $local ? null : $built['utc']];
 }

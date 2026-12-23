@@ -5,6 +5,12 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Script schedules, also when a computer starts:** a new tick box under When, off by default. Waking from 15 minutes or more of sleep counts as a start; do not use it for a script that restarts the computer. Run the database update.
+- **Script schedules, time zone:** daily, weekday and monthly times of new schedules are saved on the company clock with the company time zone, so daylight saving is handled. Schedules you already have stay in UTC and are shown as such; opening one offers "Follow local time from now on" (it changes what was approved, so approval may be asked again). Advanced cron has "Read its times in". The schedule page says why a run happened (its time, or a computer started) and when starts were held back.
+- **Scripts that reach nobody say why**, after a run and on the schedule page.
+- **Archived departments:** their computers are left out of script schedules, runs on a group, tag, location, policy or department, fleet patch lists and automatic updates. You can still run a script on one single computer.
+- **ClamAV:** a scan that did not say how many files it looked at shows "not reported", and the reasons for a restore that could not finish are written out.
+- **RivetCore:** updated to the 1.0.0-rc.93 development state. An audit write that finds the database has ended the transaction is no longer ignored.
 - **Scripts on computers another RMM manages:** "Run now" and scripts you start now run on them, and each schedule has "Include computers managed by another RMM" (on for new schedules). **Schedules you already have keep it off:** open Script schedules and press "Include them". Patching and software installs stay off for those computers. Run the database update. Automation rules that run a script ran on these computers before and still do. An API call that starts a run or creates a schedule without `include_other_rmm` now reaches them too.
 - **Debug page, Database Structure Comparison:** it compares with the schema of this release. It compared with `db.sql`, the old starting snapshot setup updates from, and so listed about 200 differences on a correct database.
 - **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.

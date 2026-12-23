@@ -373,6 +373,8 @@ function rivetAudit(string $event, ?int $actor, ?string $entityType, $entityId, 
         } elseif (class_exists('\ITFlow\Audit\AuditService')) {
             \ITFlow\Audit\AuditService::record($event, $actor, $entityType, $entityId, $action, $summary, $metadata);
         }
+    } catch (\RivetCore\Database\TransactionLostException $e) {
+        throw $e;   // the database has ended the caller's transaction: the caller must not go on
     } catch (\Throwable $e) {
         error_log('audit event not recorded: ' . $e->getMessage());
     }
