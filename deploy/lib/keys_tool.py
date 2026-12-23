@@ -117,8 +117,30 @@ def put(path, data, mode, gid):
         raise Stop('%s does not read back as written.' % path)
 
 
+def real_key(path):
+    """The path with its folder resolved: what is checked is what is used."""
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+
+def take_lock(folder):
+    """One key change at a time. Never waits: not for another run, and not on a pipe put in the lock's place."""
+    lockfile = os.path.join(folder, '.keys.lock')
+    try:
+        fd = os.open(lockfile, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as e:
+        raise Stop('%s cannot be used as the lock file (%s). Remove it as root.' % (lockfile, e.strerror))
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise Stop('%s is not a plain file. Remove it as root.' % lockfile)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Stop('Another key change is running.')
+    return fd
+
+
 def folder_of(a):
-    """The key file's folder: only root may be able to change it, or root's writes there could be redirected."""
+    """The key file's folder: only root may be able to change it, or root's writes there could be redirected.
+    Returns the folder that was checked, and points --keyfile into it."""
     path = a['keyfile']
     if not os.path.isabs(path) or os.path.islink(path):
         raise Stop('--keyfile must be an absolute path to a file, not a link.')
@@ -137,11 +159,14 @@ def folder_of(a):
                 how = ('Run this first:\n  sudo %s/keys.sh --app-dir=%s%s secure-folder\n'
                        'The key panel in the app then shows the keys but cannot change them; use this tool for that.'
                        % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), a['app-dir'], extra)
-                       if p == own and not make and not s.st_mode & stat.S_ISVTX else 'Keep the key file in a folder of its own under /etc.')
+                       if p == own and not make and not s.st_mode & stat.S_ISVTX and os.path.isfile(path)
+                       else 'Keep the key file in a folder of its own under /etc that root alone can change.')
                 raise Stop('%s can be changed by an account other than root, so the key file cannot be written safely. %s' % (p, how))
             if p == '/':
                 break
             p = os.path.dirname(p)
+    a['keyfile'] = path = os.path.join(os.path.realpath(os.path.dirname(folder)), os.path.basename(folder), os.path.basename(path)) if make else real_key(path)
+    folder = os.path.dirname(path)
     if make:
         os.mkdir(folder, 0o755)
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -165,7 +190,7 @@ def secure_folder(a):
     app = os.path.realpath(a['app-dir'])
     if not os.path.isdir(folder) or folder in SHARED or folder == app or folder.startswith(app + os.sep) or os.stat(folder).st_mode & stat.S_ISVTX:
         raise Stop('%s is not a folder of the key file alone; keep the key file in a folder under /etc. Nothing was changed.' % folder)
-    path = os.path.join(folder, os.path.basename(path))
+    a['keyfile'] = path = os.path.join(folder, os.path.basename(path))
     me = os.geteuid()
     web = pwd.getpwnam(a['web-user']) if a['root'] else None
     if a['root']:
@@ -177,6 +202,21 @@ def secure_folder(a):
             if p == '/':
                 break
             p = os.path.dirname(p)
+    allowed = {me, web.pw_uid} if web else {me}
+
+    def plain_key(changed):
+        """The key file's contents, only if it is a plain, valid key file."""
+        if not os.path.lexists(path):
+            raise Stop('There is no key file at %s, so there is nothing to protect. %s' % (path, changed))
+        s = os.lstat(path)
+        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid not in allowed:
+            raise Stop('%s is not a plain key file (a link, a second name or another owner). %s Check it, and put the key file there from your '
+                       'copy off the server.' % (path, changed))
+        data = read_file(path)
+        parse(data)
+        return s, data
+
+    plain_key('Nothing was changed.')   # before any owner or mode changes: only a folder that holds a key file is taken over
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if a['root']:
@@ -186,30 +226,19 @@ def secure_folder(a):
         os.close(fd)
     lockfile = os.path.join(folder, '.keys.lock')
     if os.path.lexists(lockfile):
-        s = os.lstat(lockfile)
-        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid != me:
+        st = os.lstat(lockfile)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != me:
             os.unlink(lockfile)
-    lock = os.open(lockfile, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise Stop('Another key change is running.')
+    lock = take_lock(folder)
     print('%s now belongs to root alone.' % folder)
-    if os.path.lexists(path):
-        s = os.lstat(path)
-        allowed = {me, web.pw_uid} if web else {me}
-        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid not in allowed:
-            raise Stop('%s is not a plain key file (a link, a second name or another owner), so it was left as it is. Check it, and put the key file '
-                       'there from your copy off the server.' % path)
-        data = read_file(path)
-        parse(data)
-        print('The file as it was is kept in %s' % keep_old(a, data))
-        gid = None
-        if web:
-            gid = s.st_gid if s.st_uid == 0 and s.st_gid != 0 else web.pw_gid
-        put(path, data, 0o640, gid)
-        print('%s was written anew (root, readable by the web server), with the same keys.' % path)
-        status(a, data)
+    st, data = plain_key('The key file was left as it is.')
+    print('The file as it was is kept in %s' % keep_old(a, data))
+    gid = None
+    if web:
+        gid = st.st_gid if st.st_uid == 0 and st.st_gid != 0 else web.pw_gid
+    put(path, data, 0o640, gid)
+    print('%s was written anew (root, readable by the web server), with the same keys.' % path)
+    status(a, data)
     others = sorted(n for n in os.listdir(folder) if os.lstat(os.path.join(folder, n)).st_uid != me)
     if others:
         print('Also in %s and not owned by root, left as they are (check them): %s' % (folder, ', '.join(repr(n) for n in others)))
@@ -248,8 +277,8 @@ def check(a, keyfile=None):
         w = line.split(' ')
         if w[0] == 'OPEN' and len(w) == 4:
             out['open'][(w[1], w[2])] = w[3]
-        elif w[0] == 'USE' and len(w) == 3 and w[2].isdigit():
-            out['use'][w[1]] = int(w[2])
+        elif w[0] == 'USE' and len(w) == 4 and w[2].isdigit():
+            out['use'].setdefault(w[1], {})[re.sub(r'[^A-Za-z0-9_.:-]', '?', w[3])[:80]] = int(w[2])
         elif w[0] in ('SEAL', 'SOURCE', 'PATH', 'LEGACY', 'VAULT') and len(w) >= 2:
             out[w[0].lower()] = line[len(w[0]) + 1:]
     return out
@@ -280,9 +309,13 @@ def check_copy(a, data, gid):
 
 
 def keep_old(a, data):
-    d = a['backup-dir']
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    os.chmod(d, 0o700)
+    """Copies are kept per key file: two sites on one server both start with a key called k1."""
+    base = a['backup-dir']
+    d = os.path.join(base, hashlib.sha256(os.fsencode(a['keyfile'])).hexdigest()[:16])
+    for folder in (base, d):
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+    put(os.path.join(d, 'key-file-path.txt'), os.fsencode(a['keyfile']) + b'\n', 0o600, None)
     name = os.path.join(d, 'keys-%s-%s.json' % (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f'), secrets.token_hex(2)))
     put(name, data, 0o600, None)
     prune(a, d)
@@ -290,19 +323,20 @@ def keep_old(a, data):
 
 
 def prune(a, d):
-    """The newest KEEP copies stay, and for every key that is in a copy but no longer in the key file, the newest copy that holds it."""
-    def kids(path):
+    """The newest KEEP copies stay, and for every key (id and key, not the id alone) that is in a copy but no longer in the key file, the newest
+    copy that holds it. Only this key file's folder is touched."""
+    def held(path):
         try:
-            return set(json.loads(read_file(path).decode())['keys'])
-        except (OSError, Stop, ValueError, KeyError, TypeError):
+            return {(kid, hashlib.sha256(key_bytes(entry)).digest()) for kid, entry in json.loads(read_file(path).decode())['keys'].items()}
+        except (OSError, Stop, ValueError, KeyError, TypeError, AttributeError):
             return None
-    copies = sorted(glob.glob(os.path.join(d, 'keys-*.json')), reverse=True)
-    live = kids(a['keyfile'])
+    copies = sorted(glob.glob(os.path.join(glob.escape(d), 'keys-*.json')), reverse=True)
+    live = held(a['keyfile'])
     if live is None:
         return
     covered = set()
     for i, path in enumerate(copies):
-        have = kids(path)
+        have = held(path)
         if have is None:
             continue
         only = have - live - covered
@@ -349,9 +383,13 @@ def change(a, old, before):
         raise Stop('The app could not say which key the credential vault\'s data key is on, so nothing is retired.')
     if before['vault'] == kid:   # --force does not reach past this
         raise Stop('The credential vault\'s data key is on key "%s". Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % kid)
-    uses = before['use'].get(kid, 0)
+    kinds = before['use'].get(kid, {})
+    uses = sum(kinds.values())
+    where = ', '.join('%s: %d' % (name, n) for name, n in sorted(kinds.items()))
     if uses and not a['force']:
-        raise Stop('%d stored value(s) still use key "%s". Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % (uses, kid))
+        raise Stop('%d stored value(s) still use key "%s" (%s). Run scripts/rewrap_cli.php until it moves nothing, then retire it.' % (uses, kid, where))
+    if uses:
+        print('--force: %d stored value(s) still use key "%s" (%s). Without the key they cannot be opened.' % (uses, kid, where))
     print('Removing key "%s". An old database dump still needs it: keep a copy of the key file as long as your oldest backup.' % kid)
     print('Type the key id to remove it: ', end='', flush=True)
     if sys.stdin.readline().strip() != kid:
@@ -365,6 +403,8 @@ def status(a, data):
     print('Key file: %s' % a['keyfile'])
     for kid, entry in d['keys'].items():
         created = entry.get('created') if isinstance(entry, dict) else None
+        if not (isinstance(created, str) and re.fullmatch(r'[0-9T:+.Z -]{1,40}', created)):
+            created = None
         print('  %-20s fingerprint %s  created %s%s' % (kid, fingerprint(entry), created or 'unknown', '  ACTIVE' if kid == d.get('active') else ''))
 
 
@@ -380,16 +420,13 @@ def run():
         secure_folder(a)
         return
     folder = folder_of(a)
+    path = a['keyfile']
     gid = None
     if a['root']:
         gid = pwd.getpwnam(a['web-user']).pw_gid
     if a['root'] and run_apart(['runuser', '-u', a['web-user'], '--', 'test', '-x', folder], '/')[0] != 0:
         raise Stop('The web server cannot enter %s, so the app could not read a key file there. As root: chmod 755 %s' % (folder, folder))
-    lock = os.open(os.path.join(folder, '.keys.lock'), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise Stop('Another key change is running.')
+    lock = take_lock(folder)
     exists = os.path.lexists(path)
     if a['cmd'] == 'generate' and exists:
         raise Stop('%s already exists; generate never replaces it.' % path)
@@ -401,7 +438,7 @@ def run():
     before = check(a)
     if before is None:
         raise Stop('The app could not be asked what it can open (database down, or the app does not start). Nothing was changed.')
-    if before['path'] != path and '--keyfile' not in ' '.join(sys.argv):
+    if real_key(before['path'] or '') != path and '--keyfile' not in ' '.join(sys.argv):
         raise Stop('This app uses the key file %r. Pass --keyfile= with that path.' % before['path'])
     new, kid = change(a, old, before)
     data = encode(new)

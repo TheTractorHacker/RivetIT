@@ -20,7 +20,7 @@ echo "PATH $T/kf/keys.json"
 if [[ -f "$T/kf/keys.json" || -n "\${copy}" ]]; then echo "SOURCE file"; echo "SEAL ok"; else echo "SOURCE legacy"; echo "SEAL ok"; fi
 echo "OPEN settings.a 111111111111 legacy:ENC2"
 if [[ -f "$T/lose" ]] && ! cmp -s "$T/kf/keys.json" "$T/before.json"; then :; else echo "OPEN settings.b 222222222222 legacy:ENC2"; fi
-[[ ! -f "$T/uses" ]] || echo "USE \$(cat "$T/uses") 3"
+[[ ! -f "$T/uses" ]] || echo "USE \$(cat "$T/uses") 3 settings.a"
 [[ -n "\${copy}" ]] || echo "LEGACY \$(printf '%s' "\$(printf 'ab%.0s' {1..4})0123456789abcdef0123456789abcdef0123456789abcdef01234567" | base64 -w0)"
 [[ -f "$T/novault" ]] || echo "VAULT \$(cat "$T/vault" 2>/dev/null || echo -)"
 if [[ -f "$T/breakrestore" ]] && ! cmp -s "$T/kf/keys.json" "$T/before.json"; then chmod 500 "$T/kf"; exit 3; fi
@@ -39,7 +39,7 @@ keys generate; [[ $? -ne 0 ]] && ok "generate never replaces a file" || bad "gen
 k1="$(entry k1)"; cp "$T/kf/keys.json" "$T/before.json"
 keys add-key && [[ "$(entry k1)" == "$k1" && "$(kids)" != "k1 k1" ]] && ok "add-key: k1 unchanged, the new key is active" || bad "add-key"
 new="$(kids | awk '{print $NF}')"
-b="$(ls "$T/bak"/keys-*.json | tail -n1)"; cmp -s "$b" "$T/before.json" && [[ "$(stat -c %a "$b")" == 600 ]] && grep -q "$b" "$T/out" && ok "the file as it was is kept (600) and its path shown" || bad "copy"
+b="$(ls "$T/bak"/*/keys-*.json | tail -n1)"; cmp -s "$b" "$T/before.json" && [[ "$(stat -c %a "$b")" == 600 ]] && grep -q "$b" "$T/out" && ok "the file as it was is kept (600) and its path shown" || bad "copy"
 ! grep -qFf <(hex) "$T/out" && ok "no key in the output of add-key" || bad "a key is printed"
 cp "$T/kf/keys.json" "$T/before.json"
 unchanged() { cmp -s "$T/kf/keys.json" "$T/before.json" && ! ls -a "$T/kf" | grep -q '^\.keys\.[A-Za-z0-9_]\{6,\}$' && [[ -z "$(ls -d "${TMPDIR:-/tmp}"/rivetit-keycheck-* 2>/dev/null)" ]]; }
@@ -54,16 +54,39 @@ cp "$T/kf/keys.json" "$T/before.json"
 [[ $wrote -eq 0 ]] && unchanged && ok "stopped after the write: the old file is put back" || bad "abort after write (wrote=$wrote)"
 keys status && grep -q ACTIVE "$T/out" && ! grep -qFf <(hex) "$T/out" && ok "status shows the keys by id only" || bad "status"
 keys retire "$new"; [[ $? -ne 0 ]] && unchanged && ok "the active key cannot be retired" || bad "retired active"
-echo k1 > "$T/uses"; keys retire k1; rc=$?; [[ $rc -ne 0 ]] && grep -q "still use" "$T/out" && unchanged && ok "a key in use cannot be retired" || bad "retired a used key"; rm "$T/uses"
+echo k1 > "$T/uses"; keys retire k1; rc=$?; [[ $rc -ne 0 ]] && grep -q "still use key \"k1\" (settings.a: 3)" "$T/out" && unchanged && ok "a key in use cannot be retired" || bad "retired a used key"; rm "$T/uses"
 keys set-active k1 && { echo wrong | keys retire "$new"; [[ $? -ne 0 ]] && grep -q "Not confirmed" "$T/out" && ok "retire wants the key id typed" || bad "no confirmation"; }
 echo "$new" > "$T/vault"; echo "$new" | keys retire "$new" --force; rc=$?; rm "$T/vault"; [[ $rc -ne 0 ]] && grep -q "vault" "$T/out" && ok "the key under the vault data key stays, also with --force" || bad "vault retire rc=$rc"
 : > "$T/novault"; echo "$new" | keys retire "$new"; rc=$?; rm "$T/novault"; [[ $rc -ne 0 ]] && ok "no answer about the vault: nothing is retired" || bad "novault"
 echo "$new" | keys retire "$new" && [[ "$(kids)" == "k1 k1" && "$(entry k1)" == "$k1" ]] && ok "set-active and retire change only what was asked" || bad "set-active/retire"
-for i in 1 2 3 4 5 6 7; do keys add-key; done; n="$(ls "$T/bak" | wc -l)"; [[ "$n" -eq 6 ]] && grep -l "\"$new\"" "$T/bak"/*.json >/dev/null && ok "the newest 5 copies, and the newest one with the removed key" || bad "copies: $n"
+for i in 1 2 3 4 5 6 7; do keys add-key; done; own="$(dirname "$b")"; n="$(ls "$own"/keys-*.json | wc -l)"; [[ "$n" -eq 6 && "$(cat "$own/key-file-path.txt")" == "$T/kf/keys.json" ]] && grep -l "\"$new\"" "$own"/*.json >/dev/null && ok "the newest 5 copies, and the newest one with the removed key" || bad "copies: $n"
 cp "$T/kf/keys.json" "$T/before.json"; : > "$T/breakrestore"; keys add-key; rc=$?; rm "$T/breakrestore"; chmod 700 "$T/kf"
-[[ $rc -ne 0 ]] && grep -q "could not be put back" "$T/out" && grep -q "Copy $T/bak/keys-" "$T/out" && ok "a failed put-back says so and names the copy" || bad "failed put-back rc=$rc"
+[[ $rc -ne 0 ]] && grep -q "could not be put back" "$T/out" && grep -q "Copy $own/keys-" "$T/out" && ok "a failed put-back says so and names the copy" || bad "failed put-back rc=$rc"
 printf '{"version":1,"active":"x","keys":{"x":"%064d"}}' 0 > "$T/kf/keys.json"; cp "$T/kf/keys.json" "$T/before.json"
 keys add-key; [[ $? -ne 0 ]] && unchanged && ok "an unusable key file is refused" || bad "bad file accepted"
+# two key files on one server, both with a key called k1: each has its own copies, and one never prunes the other's
+mkdir -p "$T/two"; rm -f "$T/kf/keys.json"; rm -rf "$T/bak"; mkdir "$T/bak"
+printf '{"version":1,"active":"k1","keys":{"k1":{"key":"%s"}}}' "$(openssl rand -hex 32)" > "$T/two/keys.json"; echo '{"keys":{"k1":{"key":"old"}}}' > "$T/bak/keys-00000000-old.json"
+two() { PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$T/two/keys.json" --backup-dir="$T/bak" "$@" >"$T/out" 2>&1; }
+keys generate; a1="$(entry k1)"; keys add-key; n2="$(kids | awk '{print $NF}')"; keys set-active "$n2"; echo k1 | keys retire k1
+for i in 1 2 3 4 5 6 7; do two add-key; done
+held=0; for f in "$T/bak"/*/keys-*.json; do python3 -c 'import json,sys; sys.exit(0 if str(json.load(open(sys.argv[1]))["keys"].get("k1"))==sys.argv[2] else 1)' "$f" "$a1" && held=1; done
+[[ $held -eq 1 && "$(ls -d "$T/bak"/*/ | wc -l)" -eq 2 && -f "$T/bak/keys-00000000-old.json" ]] && ok "changes to a second key file leave the first one's retired k1; copies from the shared folder stay" || bad "two key files held=$held"
+# the same id with another key counts as another key: the copy with the earlier k1 stays
+own_k1() { python3 -c 'import json,secrets,sys; k=secrets.token_hex(32); json.dump({"version":1,"active":"k1","keys":{"k1":{"key":k}}},open(sys.argv[1],"w")); print(k)' "$T/two/keys.json"; }
+first_k1="$(own_k1)"; two add-key; own_k1 >/dev/null; for i in 1 2 3 4 5 6 7; do two add-key; printf '{"version":1,"active":"k1","keys":{"k1":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["keys"]["k1"]))' "$T/two/keys.json")" > "$T/two/keys.json"; done
+d2="$(dirname "$(grep -l "$T/two/keys.json" "$T/bak"/*/key-file-path.txt)")"; grep -lF "$first_k1" "$d2"/keys-*.json >/dev/null && ok "pruning compares id and key" || bad "prune by id"
+# text in the key file never reaches the terminal as it is
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["keys"]["k1"]["created"]="\x1b]0;x\x07"; json.dump(d,open(sys.argv[1],"w"))' "$T/two/keys.json"
+two status && ! grep -q $'\x1b' "$T/out" && grep -q "created unknown" "$T/out" && ok "a created text that is no date is not printed" || bad "created"
+# a pipe in the lock's place does not make the tool wait
+rm "$T/two/.keys.lock"; mkfifo "$T/two/.keys.lock"; PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 timeout 20 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$T/two/keys.json" --backup-dir="$T/bak" add-key >"$T/out" 2>&1; rc=$?; rm "$T/two/.keys.lock"
+[[ $rc -ne 0 && $rc -ne 124 ]] && grep -q "lock" "$T/out" && ok "a pipe as lock file is refused at once" || bad "fifo lock rc=$rc"
+# secure-folder: a folder without a valid key file is not taken over
+mkdir -p "$T/empty"; chmod 700 "$T/empty"; PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$T/empty/keys.json" --backup-dir="$T/bak" secure-folder >"$T/out" 2>&1; rc=$?
+[[ $rc -ne 0 && "$(stat -c %a "$T/empty")" == 700 ]] && ok "secure-folder wants a key file" || bad "empty folder rc=$rc"
+echo nonsense > "$T/empty/keys.json"; PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$T/empty/keys.json" --backup-dir="$T/bak" secure-folder >"$T/out" 2>&1; rc=$?
+[[ $rc -ne 0 && "$(stat -c %a "$T/empty")" == 700 ]] && ok "secure-folder wants a valid key file" || bad "invalid file rc=$rc"
 # secure-folder: the key file is written anew; nothing else that has a name there is changed or followed
 mkdir -p "$T/sf"; skf="$T/sf/keys.json"
 sf() { PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$skf" --backup-dir="$T/bak" secure-folder >"$T/out" 2>&1; }
@@ -74,5 +97,5 @@ echo precious > "$T/target"; chmod 600 "$T/target"; rm "$skf"; ln -s "$T/target"
 [[ $rc -ne 0 && -L "$skf" && "$(stat -c %a "$T/target") $(cat "$T/target")" == "600 precious" ]] && ok "a link in the key file's place is not followed" || bad "link rc=$rc"
 rm "$skf"; cp "$T/sf.before" "$T/target"; ln "$T/target" "$skf"; sf; rc=$?
 [[ $rc -ne 0 && "$(stat -c '%a %h' "$T/target")" == "600 2" ]] && ok "a second name of another file is left alone" || bad "hard link rc=$rc"
-rm "$skf" "$T/sf/.keys.lock"; ln -s "$T/target" "$T/sf/.keys.lock"; sf && [[ ! -L "$T/sf/.keys.lock" && "$(stat -c %a "$T/target")" == 600 ]] && ok "a planted lock name is replaced, not followed" || bad "lock name"
+rm "$skf" "$T/sf/.keys.lock"; cp "$T/sf.before" "$skf"; ln -s "$T/target" "$T/sf/.keys.lock"; sf && [[ ! -L "$T/sf/.keys.lock" && "$(stat -c %a "$T/target")" == 600 ]] && ok "a planted lock name is replaced, not followed" || bad "lock name"
 exit $fail

@@ -51,9 +51,11 @@ foreach ($service->jobs() as $job) {
         echo $opened ? 'OPEN ' : 'SHUT ', $source->name(), ' ', substr(hash('sha256', (string) $item->id), 0, 12), ' ', $label, "\n";
     }
 }
-foreach ($service->inventory()['totals'] as $label => $n) {
-    if (str_starts_with($label, 'v3:')) {
-        echo 'USE ', substr($label, 3), ' ', (int) $n, "\n";
+foreach ($service->inventory()['sources'] as $name => $counts) {
+    foreach ($counts as $label => $n) {
+        if (str_starts_with($label, 'v3:')) {
+            echo 'USE ', substr($label, 3), ' ', (int) $n, ' ', str_replace(' ', '_', (string) $name), "\n";
+        }
     }
 }
 // which key wraps the vault's data key ("-": none). No line at all when it cannot be asked: the tool then retires nothing.
