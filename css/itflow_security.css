@@ -160,6 +160,7 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
     .card .table.secx-cards > tbody > tr.secx-row { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: .75rem; padding: .6rem .75rem; border-bottom: 1px solid var(--bs-border-color, #dadfe5); }
     .card .table.secx-cards > tbody > tr.secx-row > td { display: block; flex: 1 1 calc(50% - .75rem); width: auto; min-width: 0 !important; border: 0; padding: .2rem 0; white-space: normal; overflow-wrap: anywhere; text-align: left !important; box-shadow: none !important; background: transparent !important; }
     .card .table.secx-cards > tbody > tr.secx-row > td[data-label]:not([data-label=""])::before { content: attr(data-label); display: block; font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--bs-secondary-color, #5d6f76); }
+    .card .table.secx-cards > tbody > tr.secx-row > td.secx-wrap { flex-basis: 100%; }
     .card .table.secx-cards > tbody > tr.secx-row > td.secx-tog { flex: 0 0 auto; order: -1; }
     .card .table.secx-cards > tbody > tr.secx-row > td.secx-tog + td { flex: 1 1 calc(100% - 3rem); font-weight: 600; }
     .card .table.secx-cards > tbody > tr.secx-row > td.secx-tog + td[data-label]:not([data-label=""])::before { display: none; }
@@ -175,8 +176,13 @@ pre.secx-body { background: var(--bs-body-bg, #fff) !important; border: 1px soli
 
 /* Words break between words. Only long unbroken values (paths, long names in monospace) may break anywhere; short ones (tool, hash, size) stay whole. */
 main .card .table.secx-list > tbody > tr > td, main .card .table.secx-list > tbody > tr > td :is(div, span, a) { overflow-wrap: normal !important; word-break: normal; }
+/* The wrapping column carries titles with file paths in them: it breaks anywhere it has to, or the table pushes past its card. */
+main .card .table.secx-list > tbody > tr > td.secx-wrap, main .card .table.secx-list > tbody > tr > td.secx-wrap :is(div, span, a) { overflow-wrap: anywhere !important; }
 main .secx-list td .font-monospace { overflow-wrap: normal !important; white-space: nowrap; }
 main .card .table.secx-list > tbody > tr > td.secx-wrap.font-monospace, main .card .table.secx-list > tbody > tr > td.secx-wrap .font-monospace { white-space: normal; overflow-wrap: anywhere !important; }
 
 /* Phones: each filter has the full width, so no label is cut. */
 @media (max-width: 767.98px) { .secx-filterbar .secx-filter { flex: 1 1 100%; } .secx-filterbar .secx-filter select { width: 100%; } }
+
+/* Hidden and waiting Wazuh links: the state badge next to the current agent may wrap in a narrow card. */
+.secx-nowagent .badge { white-space: normal !important; text-align: left; max-width: 100%; }

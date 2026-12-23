@@ -362,7 +362,7 @@ function rivetRmmUiScaleCards(array $c): string
     $partitioned = $hist !== [];
     $body = $m('partitioning') . '<h6>Metric history rollups</h6>'
         . ('<p class="small mb-2"><span class="badge bg-secondary me-1">Not used</span> ' . htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' keeps its own hourly metric rollups (<code>device_metric_samples</code>, about ') . rmmH(number_format((int) $own['device_metric_samples'])) . ' rows, and <code>device_metric_rollups</code>, about ' . rmmH(number_format((int) $own['device_metric_rollups'])) . ' rows), '
-        . 'so RivetCore\'s own daily metric rollup does not run here and there is nothing to show for it. How long samples are kept is the "retention" setting under Service and defaults.</p>'
+        . 'so RivetCore\'s own daily metric rollup does not run here and there is nothing to show for it. How long samples are kept is set under Settings > Integrations > RMM, "Keep full-resolution samples".</p>'
         . '<h6 class="mt-4" id="partitioning-h">Time partitioning of the check history</h6>'
         . ('<p class="small text-muted">The check history (the trend dots on the device page) is pruned by deleting old rows in small batches. On a very large install it is faster to split the table by day and remove an expired day by dropping its partition. It is optional, off by default, and only worth it for tens of thousands of devices. In ' . htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' the table that matters is <code>endpoint_agent_check_history</code>.</p>')
         . '<div class="mb-3">' . ($words === null

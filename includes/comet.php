@@ -4,6 +4,7 @@
 // SDK: https://github.com/CometBackup/comet-php-sdk
 
 require_once __DIR__ . '/sla_functions.php';
+require_once __DIR__ . '/ticket_text.php';   // device names and errors come from the backup server: they are text, never markup
 
 // ── Job status constants (from Comet SDK Def.php) ─────────────────────────────
 // Successful
@@ -334,7 +335,7 @@ function comet_status_sort_rank(int $status, bool $has_job): int {
 
 // Creates the one ticket for a Comet failed/missed alert and returns its id. Only called when
 // Admin > Settings > Integrations > Comet "Auto-create tickets" (config_comet_auto_ticket) is on - see
-// comet_auto_ticket_enabled(). $subject_safe/$detail_safe must already be sanitizeInput()-escaped.
+// comet_auto_ticket_enabled(). $subject_safe/$detail_safe must already be SQL-escaped: the subject plain text, the details HTML made from plain text.
 function comet_create_alert_ticket(string $subject_safe, string $detail_safe, int $client_id): int {
     global $mysqli;
 
@@ -434,14 +435,14 @@ function comet_process_job(array $job): array {
 
         $status_label = comet_status_label($status);
         $severity     = ($status === COMET_JOB_FAILED_WARNING) ? 'warning' : 'critical';
-        $subject_safe = sanitizeInput("Backup $status_label — $dev_name");
+        $subject_safe = mysqli_real_escape_string($mysqli, rivetTicketSubjectText("Backup $status_label — $dev_name"));
         $message      = "Comet Backup reported a failure for device $dev_name (user: $username). Status: $status_label (code: $status)." . ($err_msg ? " Error: $err_msg" : '');
-        $detail_safe  = sanitizeInput(
-            "Comet Backup reported a failure for device **$dev_name** (user: $username).\n\n" .
+        $detail_safe  = mysqli_real_escape_string($mysqli, rivetTicketTextHtml(
+            "Comet Backup reported a failure for device $dev_name (user: $username).\n\n" .
             "Status: $status_label (code: $status)\n" .
             ($err_msg ? "Error: $err_msg\n\n" : "\n") .
             "Please check the device is online, the Comet agent is running, and there are no storage issues."
-        );
+        ));
 
         // The alert row below is the dedupe key (one open alert per device), so repeats never open a second ticket.
         $ticket_id = comet_auto_ticket_enabled() ? comet_create_alert_ticket($subject_safe, $detail_safe, $client_id) : 0;
@@ -558,11 +559,11 @@ function comet_check_missed_backups(int $threshold_hours = 48): array {
             $client_id = $client_for[$username] ?? 0;
             $hours_ago = intval(round((time() - $reference) / 3600));
 
-            $subject_safe = sanitizeInput("Backup Missed — $dev_name");
+            $subject_safe = mysqli_real_escape_string($mysqli, rivetTicketSubjectText("Backup Missed — $dev_name"));
             $message      = "No backup job reported for device $dev_name (user: $username) in over $hours_ago hours.";
-            $detail_safe  = sanitizeInput(
+            $detail_safe  = mysqli_real_escape_string($mysqli, rivetTicketTextHtml(
                 "$message\n\nThe device may be offline, the Comet agent may not be running, or its backup schedule may be disabled. Please check the device."
-            );
+            ));
 
             // The open alert row is the dedupe key (checked above), so a device is ticketed once until it recovers.
             $ticket_id = comet_auto_ticket_enabled() ? comet_create_alert_ticket($subject_safe, $detail_safe, $client_id) : 0;

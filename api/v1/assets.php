@@ -17,9 +17,9 @@ $asset_client_scope_clause = api_client_scope_sql('a.asset_client_id');
 if ($id === null && $sub === 'types') {
     $types = [];
     $sql = mysqli_query($mysqli,
-        "SELECT DISTINCT asset_type FROM assets
-         WHERE asset_archived_at IS NULL AND asset_type IS NOT NULL AND asset_type != ''
-         ORDER BY asset_type ASC"
+        "SELECT DISTINCT a.asset_type FROM assets a
+         WHERE a.asset_archived_at IS NULL AND a.asset_type IS NOT NULL AND a.asset_type != '' AND $asset_client_scope_clause
+         ORDER BY a.asset_type ASC"
     );
     while ($row = mysqli_fetch_assoc($sql)) {
         $types[] = $row['asset_type'];

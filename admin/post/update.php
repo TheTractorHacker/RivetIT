@@ -174,6 +174,13 @@ if (isset($_GET['update_db'])) {
 
     //validateAdminRole(); // Old function
 
+    // Before the backup and any database step: the RivetCore on disk must be the one this code was built for.
+    require_once __DIR__ . '/../../includes/composer_install.php';
+    if (($core_problem = rivetit_core_version_problem(dirname(__DIR__, 2))) !== '') {
+        flash_alert('The database was not updated. ' . htmlspecialchars($core_problem, ENT_QUOTES), 'error');
+        redirect();
+    }
+
     require_once __DIR__ . '/../../includes/db_privileges.php';
     if (($db_problem = updatePreflight($mysqli, dirname(__DIR__, 2), true)) !== '') {
         flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES) . '</pre>', 'error');
@@ -212,6 +219,11 @@ if (isset($_GET['update_db'])) {
     // RivetCore's own migrations, whether or not this release has a numbered step for them (issue #95): only the pending ones run.
     require_once __DIR__ . '/../../includes/core_migrations.php';
     $core_migrations = rivetitRunCoreMigrations($mysqli);
+
+    // The same mark the command-line update sets (scripts/update_cli.php): the restore tools then know this database as their own.
+    require_once __DIR__ . '/../../deploy/lib/restore_guard.php';
+    $version_row = mysqli_fetch_row(mysqli_query($mysqli, 'SELECT config_current_database_version FROM settings LIMIT 1'));
+    rivetDatabaseAdoptAfterUpdate($mysqli, (string) ($installation_id ?? ''), $core_migrations['ok'], (string) ($version_row[0] ?? ''), LATEST_DATABASE_VERSION);
 
     if ($update_lock !== null) {
         $update_lock->release();

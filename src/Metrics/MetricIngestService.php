@@ -85,6 +85,94 @@ class MetricIngestService
      */
     public function ingest(array $samples, ?int $integrationId = null): array
     {
+        if ($this->addToCleanedHours || !$samples) {
+            return $this->write($samples, $integrationId);
+        }
+        // Samples no cleanup can touch yet need no lock: a collector must not wait for a running cleanup on every device.
+        $safe = gmdate('Y-m-d H:i:s', time() - MetricRetentionService::fromSettings($this->mysqli)->rawRetentionDays() * 86400 + 3600);
+        $old = false;
+        foreach ($samples as $s) {
+            if ($s instanceof MetricSample && $s->sampledAtSql() < $safe) {
+                $old = true;
+                break;
+            }
+        }
+        if (!$old) {
+            return $this->write($samples, $integrationId);
+        }
+
+        // Data that can come more than once (collector history, pushed samples). For an hour that is already cleaned up and HAS a summary for that
+        // device, nothing would recognize the repeat and it would be added again, so it is left out. Without a summary it is new (a device linked
+        // today) and is stored. The lock keeps a cleanup out meanwhile.
+        if (!MetricRollupService::lock($this->mysqli, $this->lockWaitSeconds)) {
+            // A cleanup is at work: nothing of this batch is stored, so that the source's cursor stays where it is and all of it comes
+            // again on the next run.
+            $result = $this->write([], $integrationId);
+            $result['rejected'] = count($samples);
+            $result['reject_reasons']['cleanup_running'] = count($samples);
+
+            return $result;
+        }
+        try {
+            $keep = $this->withoutRepeats($samples);
+            $result = $this->write($keep, $integrationId);
+        } finally {
+            MetricRollupService::unlock($this->mysqli);
+        }
+        $dropped = count($samples) - count($keep);
+        if ($dropped > 0) {
+            $result['rejected'] += $dropped;
+            $result['reject_reasons']['already_cleaned_up'] = $dropped;
+        }
+
+        return $result;
+    }
+
+    /** How long an import waits for a running cleanup. */
+    public int $lockWaitSeconds = 10;
+
+    private function withoutRepeats(array $samples): array
+    {
+        $floor = \ITFlow\Recovery\RecoverySettings::get($this->mysqli, 'metrics_pruned_through');
+        if ($floor === '') {
+            return $samples;
+        }
+        $assets = [];
+        $from = null;
+        foreach ($samples as $s) {
+            if ($s instanceof MetricSample && $s->sampledAtSql() < $floor) {
+                $assets[$s->assetId()] = true;
+                $from = $from === null ? $s->sampledAtSql() : min($from, $s->sampledAtSql());
+            }
+        }
+        if (!$assets) {
+            return $samples;
+        }
+        $have = [];
+        $res = $this->mysqli->query("SELECT DISTINCT asset_id, period_start FROM device_metric_rollups WHERE bucket = 'hour' AND asset_id IN (" . implode(',', array_map('intval', array_keys($assets)))
+            . ") AND period_start >= '" . substr($from, 0, 13) . ":00:00' AND period_start < '" . $this->mysqli->real_escape_string($floor) . "'");
+        if ($res === false) {
+            return array_values(array_filter($samples, static fn ($s): bool => !($s instanceof MetricSample) || $s->sampledAtSql() >= $floor));
+        }
+        while ($row = $res->fetch_row()) {
+            $have[$row[0] . ' ' . substr((string) $row[1], 0, 13)] = true;
+        }
+        // Older than the hour summaries are kept, their absence says nothing.
+        $hourDays = MetricRetentionService::fromSettings($this->mysqli)->hourRetentionDays();
+        $oldest = gmdate('Y-m-d H:i:s', time() - $hourDays * 86400);
+
+        return array_values(array_filter($samples, static fn ($s): bool => !($s instanceof MetricSample) || $s->sampledAtSql() >= $floor
+            || ($s->sampledAtSql() >= $oldest && !isset($have[$s->assetId() . ' ' . substr($s->sampledAtSql(), 0, 13)]))));
+    }
+
+    /**
+     * Only for a source that never delivers the same data twice: endpoint agent check-ins, where a repeated sequence number is skipped before
+     * it gets here. Their late samples are added to the summaries by the cleanup.
+     */
+    public bool $addToCleanedHours = false;
+
+    private function write(array $samples, ?int $integrationId): array
+    {
         $result = [
             'inserted'       => 0,
             'rejected'       => 0,

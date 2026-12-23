@@ -214,7 +214,7 @@ if ($chain_cols) {
                 $meta = $r['metadata_json'] !== null && $r['metadata_json'] !== '' ? json_decode((string) $r['metadata_json'], true) : null; ?>
                 <tr>
                     <td class="small text-nowrap"><?= $h(rivetFormatTime($r['created_at'], 'local', true, 'Y-m-d H:i:s') ?: $r['created_at']) ?></td>   <?php /* audit_events.created_at defaults to current_timestamp() under the company session zone */ ?>
-                    <td><span class="badge text-bg-<?= $tone((string) $r['event_type']) ?>"><?= $h($r['event_type']) ?></span></td>
+                    <td><span class="badge text-bg-<?= $tone((string) $r['event_type']) ?>" title="<?= $h($r['event_type']) ?>"><?= $h(['security.wazuh.link_refused' => 'Wazuh link refused', 'security.wazuh.link_manual' => 'Wazuh link made by hand'][$r['event_type']] ?? $r['event_type']) ?></span></td>
                     <td class="small text-nowrap"><?= $r['actor_user_id'] ? $h($r['user_name'] ?: ('user #' . $r['actor_user_id'])) : '<span class="text-muted">system / anonymous</span>' ?></td>
                     <td class="small"><?= $h($r['summary']) ?><?= $r['entity_type'] ? ' <span class="text-muted">(' . $h($r['entity_type']) . ($r['entity_id'] !== null ? ' #' . $h($r['entity_id']) : '') . ')</span>' : '' ?></td>
                     <td class="small text-secondary text-nowrap"><?= $h($r['ip_address']) ?></td>

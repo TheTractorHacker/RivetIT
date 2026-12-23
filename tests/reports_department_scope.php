@@ -42,7 +42,7 @@ $asA     = function () { $GLOBALS['client_access_string'] = '1'; $GLOBALS['sessi
 $asNone  = function () { unset($GLOBALS['client_access_string'], $GLOBALS['session_is_admin']); };
 
 // --- ReportScope unit behaviour
-$ok(ReportScope::ids('1,2', false) === [1, 2] && ReportScope::ids('', false) === null && ReportScope::ids('1', true) === null && ReportScope::ids('0, x', false) === null, 'ids(): admin/empty = unrestricted; junk dropped');
+$ok(ReportScope::ids('1,2', false) === [1, 2] && ReportScope::ids('', false) === null && ReportScope::ids('1', true) === null && ReportScope::ids('0, x', false) === [], 'ids(): admin/empty = unrestricted; junk dropped and never widens');
 $ok(ReportScope::clauseFor([1, 2], 't.ticket_client_id') === ' AND t.ticket_client_id IN (1,2)' && ReportScope::clauseFor(null, 'x') === '' && ReportScope::clauseFor([1], 'x; DROP') === ' AND 1 = 0', 'clauseFor(): builds IN, refuses a hostile column');
 
 // --- Service desk

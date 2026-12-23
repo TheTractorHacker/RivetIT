@@ -22,7 +22,7 @@ if ($report_to === '2099-12-31') {
     $report_to = date('Y-m-d');
 }
 
-$report = getCsatReport($mysqli, $report_from, $report_to, null, $config_ticket_csat_low_rating_threshold);
+$report = getCsatReport($mysqli, $report_from, $report_to, null, $config_ticket_csat_low_rating_threshold, true);
 
 // CSV export: raw feedback feed (same rows as the "Feedback" table below).
 if (!empty($report_export_csv)) {
@@ -238,7 +238,7 @@ if (!empty($cs['avg_rating'])) {
                                 <tr><td colspan="4" class="text-center text-muted">No ratings in range.</td></tr>
                             <?php } else { foreach ($report['by_client'] as $c) { ?>
                                 <tr>
-                                    <td><a href="../client_overview.php?client_id=<?php echo intval($c['client_id']); ?>"><?php echo nullable_htmlentities($c['name']); ?></a></td>
+                                    <td><?php if (intval($c['client_id'])) { ?><a href="../client_overview.php?client_id=<?php echo intval($c['client_id']); ?>"><?php echo nullable_htmlentities($c['name']); ?></a><?php } else { echo nullable_htmlentities($c['name']); } ?></td>
                                     <td class="text-end"><?php echo intval($c['rated_count']); ?></td>
                                     <td class="text-end"><?php echo $c['avg_rating'] !== null ? $c['avg_rating'] . ' / 5' : '—'; ?></td>
                                     <td class="text-end"><?php echo $c['satisfied_pct'] !== null ? $c['satisfied_pct'] . '%' : '—'; ?></td>

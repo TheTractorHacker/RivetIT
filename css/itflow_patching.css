@@ -13,4 +13,6 @@
   .rv-stack .table.stack-cards > tbody > tr > td:first-child { flex: 1 1 100%; font-weight: 600; }
   .rv-stack .table.stack-cards > tbody > tr > td:first-child::before { display: none; }
   .rv-stack .table.stack-cards > tbody > tr > td:empty { display: none; }
+  /* An address, hash or command gets the full width (the version table). */
+  .rv-stack .table.stack-cards > tbody > tr > td:has(code) { flex: 1 1 100%; }
 }

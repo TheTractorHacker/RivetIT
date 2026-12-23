@@ -682,6 +682,14 @@ if ($mt_render_pane): ?>
     </div>
     <?php endif; ?>
 
+    <?php $mt_tactical_only = ($mt_device['integration_type'] ?? '') === 'tactical_rmm' && !$mt_supported('cpu.utilization'); ?>
+    <?php if ($mt_tactical_only && $mt_has_data): ?>
+    <div class="ifm-banner ifm-banner-warn" role="status">
+        <i class="fas fa-info-circle ifm-banner-icon"></i>
+        <div>For devices managed by Tactical RMM only uptime and pending restart are recorded. CPU, memory and disk history comes from devices running the built-in agent.</div>
+    </div>
+    <?php endif; ?>
+
     <?php /* State 2: supported, nothing collected. Says why, rather than showing empty axes. */ ?>
     <?php if (!$mt_has_data):
         $mt_reason = 'No samples have been recorded for this device yet.';
@@ -704,7 +712,9 @@ if ($mt_render_pane): ?>
         render_empty_state(
             'fas fa-chart-line',
             'No performance history yet',
-            $mt_reason . ' Charts appear here once the collector has run at least twice.'
+            $mt_tactical_only
+                ? 'For devices managed by Tactical RMM only uptime and pending restart are recorded. CPU, memory and disk history comes from devices running the built-in agent.'
+                : $mt_reason . ' Charts appear here once the collector has run at least twice.'
         );
         ?>
     <?php else: ?>

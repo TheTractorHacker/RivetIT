@@ -457,11 +457,25 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         </div>
         <div class="card-body">
             <p class="text-muted small mb-3">
-                Records CPU, memory, disk and network history for RMM-linked assets and draws it on the
-                <strong>Performance</strong> tab of each asset. Turning this off stops collection but keeps
-                everything already recorded &mdash; the charts stay readable, they just stop extending.
-                Collection runs from <span class="text-monospace">cron/metrics_collect.php</span>; if that cron
-                entry is not installed, nothing is gathered regardless of this switch.
+                Records CPU, memory, disk and network history from devices running the built-in agent and draws it on the
+                <strong>Performance</strong> tab of each asset. For devices managed by Tactical RMM only uptime and pending
+                restart are recorded. Turning this off stops collection from connected
+                RMMs; devices running the built-in agent keep reporting, and old samples are still summarized and
+                removed. Collection runs from <span class="text-monospace">cron/metrics_collect.php</span>; if that
+                cron entry is not installed, nothing is collected from connected RMMs.
+            </p>
+            <?php $metric_status = \ITFlow\Metrics\MetricRetentionService::status($mysqli); ?>
+            <p class="small mb-3">
+                Stored samples: about <?= number_format($metric_status['rows']) ?> rows,
+                <?= number_format($metric_status['bytes'] / 1048576) ?> MB.
+                Oldest: <?= $metric_status['oldest'] !== null ? htmlspecialchars($metric_status['oldest']) . ' UTC' : 'none' ?>.
+                Last cleanup: <?= $metric_status['last_cleanup'] !== null ? htmlspecialchars($metric_status['last_cleanup']) : 'none recorded' ?>.
+                <?php if ($metric_status['left'] > 0): ?>
+                <span class="d-block"><strong>Cleaning up, about <?= number_format($metric_status['left']) ?> rows left.</strong>
+                    It continues in the background with each cron run. To finish it sooner, run this on the server in the install folder
+                    (it can be stopped at any time): <code>sudo -u www-data php scripts/metrics_cleanup.php</code></span>
+                <?php endif; ?>
+                <span class="text-muted d-block">The database file does not shrink after a cleanup; the space is used again for new data.</span>
             </p>
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
@@ -912,6 +926,10 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         </div>
         <?php endif; ?>
         <div class="card-body">
+<?php
+require_once __DIR__ . '/../includes/security_crypto.php';
+$comet_hook_unreadable = secUnreadable(mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_comet_webhook_secret FROM settings WHERE company_id = 1"))[0] ?? '');
+?>
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
@@ -963,8 +981,9 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                             <input type="text" class="form-control form-control-sm font-monospace"
                                    name="config_comet_webhook_secret" autocomplete="off"
                                    value="<?= nullable_htmlentities($config_comet_webhook_secret) ?>"
-                                   placeholder="random-secret-string">
+                                   placeholder="<?= $comet_hook_unreadable ? 'Stored, but can\'t be read' : 'random-secret-string' ?>">
                             <small class="text-muted">Comet sends this in the <code>X-Comet-Secret</code> header. Leave blank to skip verification.</small>
+                            <?php if ($comet_hook_unreadable) { ?><small class="form-text text-danger">The stored secret can't be read. It is kept while this field stays empty; type a secret to replace it.</small><?php } ?>
                         </div>
                     </div>
                 </div>

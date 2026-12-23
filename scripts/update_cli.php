@@ -20,6 +20,9 @@ if ($currentUser !== $fileOwner) {
     exit(1);
 }
 
+// What git and composer write from here must not be group-writable: on Ubuntu `sudo -u www-data` gives umask 002.
+umask(0022);
+
 // IT-DS-twin-R12: this runs as the checkout's owner, possibly a more privileged user than the web user that can write .git/config and
 // .git/hooks. Every git process started from here (and by composer) gets hooks, fsmonitor and the ext:: transport switched off through the
 // environment, which outranks the repository's own config.
@@ -37,6 +40,8 @@ putenv('GIT_CONFIG_KEY_4=credential.helper');      putenv('GIT_CONFIG_VALUE_4=')
 // when .git or its config is not owned by this user or is group/other-writable, or the config names a command (releaseGitRepoGuard()).
 
 require_once "../config.php";
+// This script repairs an unfinished package step, so it has to start without a loadable vendor/.
+define('RIVETIT_VENDOR_OPTIONAL', true);
 
 // A function to print the help message so that we don't duplicate it
 function printHelp() {
@@ -143,6 +148,16 @@ if (isset($options['update']) || isset($options['force_update'])) {
 
 // If "update_db" is requested
 if (isset($options['update_db'])) {
+    // Before any database step: the RivetCore on disk must be the one this code was built for.
+    require_once __DIR__ . '/../includes/composer_install.php';
+    $core_problem = !defined('RIVETIT_VENDOR_LOADED')
+        ? 'The PHP packages could not be loaded. Run "php scripts/update_cli.php --update", then run this again.'
+        : rivetit_core_version_problem(dirname(__DIR__));
+    if ($core_problem !== '') {
+        fwrite(STDERR, "The database was not updated. " . $core_problem . "\n");
+        exit(1);
+    }
+
     require_once "../includes/database_version.php";
 
     $latest_db_version = LATEST_DATABASE_VERSION;
@@ -177,6 +192,11 @@ if (isset($options['update_db'])) {
     $result = mysqli_query($mysqli, "SELECT config_current_database_version FROM settings LIMIT 1");
     $row = mysqli_fetch_assoc($result);
     $new_db_version = $row['config_current_database_version'];
+
+    // An installation set up before databases were marked as its own gets the mark now, so a restore over it asks nothing. Only after an
+    // update that really finished.
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    rivetDatabaseAdoptAfterUpdate($mysqli, (string) ($installation_id ?? ''), $core_migrations['ok'], (string) $new_db_version, $latest_db_version);
 
     if ($old_db_version !== $latest_db_version) {
         echo "Database updated from version $old_db_version to $new_db_version.\n";

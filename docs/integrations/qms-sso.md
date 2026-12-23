@@ -185,6 +185,6 @@ ES256 key pair, generated on first use, one `kid` (16 hex characters). The priva
 ## Server step (administrator)
 
 1. Take a database backup. Run **Administration > Update > Update Database** (DB 2.6.202 creates the `oidc_*` tables; nothing is switched on).
-2. Add the nginx routes through the managed web-routes apply (`sudo deploy/apply-web-routes.sh --domain <domain>`, see `docs/WEB_ROUTES.md`). Administration > Server status reports the two routes as missing until this is done.
+2. Add the nginx routes through the managed web-routes apply (`sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>`, see `docs/WEB_ROUTES.md`). Administration > Server status reports the two routes as missing until this is done.
 3. Create the integration client with the `sso` capability, register Datum's redirect URI(s) and login address, and switch single sign-on on.
 4. Give Datum the client id, the secret (shown once) and the issuer; it reads everything else from the discovery document.

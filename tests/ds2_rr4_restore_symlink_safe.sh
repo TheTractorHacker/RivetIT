@@ -10,7 +10,7 @@ fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 ME="$(id -un)"; mkdir -p "$T/sd/sudoers.d"; : > "$T/sd/sudoers"; export RIVETIT_SUDOERS_FILE="$T/sd/sudoers" RIVETIT_SUDOERS_DIR="$T/sd/sudoers.d" RIVETIT_USER_GROUPS="$ME"   # this runner is itself sudo-capable
 printf '%s\n' "$ME" > "$T/web-user"
 run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-          source "$COMMON"; "$@" ) 2>&1; }
+          source "$COMMON"; as_app_user() { shift; "$@"; }; "$@" ) 2>&1; }   # this runner stands in for the web account too
 mk() { rm -rf "$T/app" "$T/victim" "$T/src"; mkdir -p "$T/app" "$T/victim" "$T/src/sub"; echo important > "$T/victim/important"; echo new > "$T/src/a.txt"; echo n2 > "$T/src/sub/b.txt"
        printf "<?php\n\$config_settings_enc_key = 'aa';\n" > "$T/app/config.php"; }
 HEX="$(printf 'ab%.0s' {1..16})"
@@ -25,25 +25,36 @@ mk; ln -s "$T/victim" "$T/app/uploads"; rsync -a --delete "$T/src/" "$T/app/uplo
 # 2. uploads is a symlink to a victim directory: refused, victim untouched
 mk; ln -s "$T/victim" "$T/app/uploads"
 o="$(run rivetit_sync_uploads "$T/src" "$T/app")"
-[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
-# 3. uploads swapped for a symlink AFTER the check (race): the restore still goes to the directory that was checked and opened
-mk; mkdir "$T/app/uploads"
-swap_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-    source "$COMMON"
-    # rsync shim: right before it runs, the web user replaces uploads/ with a symlink to the victim
-    rsync() { mv "$T/app/uploads" "$T/app/uploads.real"; ln -s "$T/victim" "$T/app/uploads"; command rsync "$@"; }
-    rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
-o="$(swap_run)"
-[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && ok "uploads swapped for a symlink during the restore: victim untouched (work went through the opened inode)" || bad "race: victim modified: $o"
+[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link\|uploads is a link" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
+# 3. uploads replaced during the restore: tests/deploy_uploads_swap.sh
 # 3b. a symlink planted AFTER the rsync step (shim rsync plants it once the real one finished): root must not chown/chmod through it
 mk; mkdir "$T/app/uploads"; echo secret > "$T/victim/target"; chmod 600 "$T/victim/target"; before="$(stat -c '%a %U %G' "$T/victim/target")"; sum="$(sha256sum < "$T/victim/target")"
 plant_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
-    source "$COMMON"
+    source "$COMMON"; as_app_user() { shift; "$@"; }
     rsync() { command rsync "$@"; local r=$?; ln -s "$T/victim/target" "$T/app/uploads/a.txt.planted"; ln -sf "$T/victim/target" "$T/app/uploads/a.txt"; return $r; }
     rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
 o="$(plant_run)"; rc=$?
 [[ "$(stat -c '%a %U %G' "$T/victim/target")" == "$before" && "$(sha256sum < "$T/victim/target")" == "$sum" ]] && ok "link planted after rsync: target owner/mode/content unchanged" || bad "target modified through a planted link: $o"
 [[ $rc -ne 0 ]] && grep -q "symlink exists" <<<"$o" && ok "...and the restore refuses loudly" || bad "no refusal for a planted link (rc=$rc): $o"
+# 3c. a copy that fails in the middle (the old content is already gone): guard files in place, and the message says what is left and what to do
+mk; mkdir -p "$T/app/uploads/clients"; echo old > "$T/app/uploads/clients/old.txt"
+o="$( ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
+    source "$COMMON"; as_app_user() { shift; "$@"; }
+    rsync() { echo half > "$T/app/uploads/a.txt"; return 23; }
+    rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1 )"; rc=$?
+[[ $rc -ne 0 && -f "$T/app/uploads/index.php" && -f "$T/app/uploads/.htaccess" ]] && grep -q "only part of the backup's files.*run this restore again" <<<"$o" \
+    && ok "a failed copy leaves the guard files and says what is left and how to finish" || bad "failed copy (rc=$rc): $o"
+# 3d. an immutable file is found before anything changes (lsattr stood in for: setting the mark needs root)
+mk; mkdir -p "$T/app/uploads/clients/1"; echo old > "$T/app/uploads/clients/1/fixed.pdf"
+o="$( ( export RIVETIT_TRUST_TEST_NONROOT=1; source "$COMMON"; as_app_user() { shift; "$@"; }
+    lsattr() { printf '%s\n' "$T/app/uploads/clients:" "--------------e------- $T/app/uploads/clients/.." "----i---------e------- $T/app/uploads/clients/1/fixed.pdf"; }
+    rivetit_prepare_upload_tool "$T/app"; echo WENT-ON ) 2>&1 )"
+[[ "$o" == *"Nothing was changed"*"clients/1/fixed.pdf is marked immutable"* && "$o" != *WENT-ON* && -f "$T/app/uploads/clients/1/fixed.pdf" ]] \
+    && ok "an immutable file stops the restore before anything changes" || bad "immutable: $o"
+for f in restore.sh restore_admin_zip.sh; do
+    k="$(grep -n '^    apply_settings_enc_key ' "$ROOT/deploy/$f" | head -1 | cut -d: -f1)"; u="$(grep -n '^    restore_uploads$' "$ROOT/deploy/$f" | head -1 | cut -d: -f1)"
+    [[ -n "$k" && -n "$u" && $k -lt $u ]] && ok "$f applies the settings key before the uploads" || bad "$f order: key $k uploads $u"
+done
 # 4. a symlink INSIDE the backup pointing outside is not copied
 mk; mkdir "$T/app/uploads"; ln -s /etc "$T/src/escape"
 run rivetit_sync_uploads "$T/src" "$T/app" >/dev/null

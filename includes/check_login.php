@@ -5,6 +5,9 @@ require_once "redirect_if_setup_enabled.php";
 require_once "auth_check.php";
 require_once "inc_set_timezone.php";
 require_once "load_user_session.php";
+// An update whose package step failed leaves new code on an old RivetCore: say so here instead of failing further down.
+require_once "update_unfinished.php";
+rivetit_gate_update_unfinished(!empty($session_is_admin), (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
 require_once "load_company_settings.php";
 require_once "load_global_settings.php";
 require_once "detect_device_type.php";

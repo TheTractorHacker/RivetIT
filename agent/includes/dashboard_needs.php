@@ -23,9 +23,8 @@ if (lookupUserPermission('module_support') >= 1) {
     while ($r && ($x = mysqli_fetch_row($r))) { $done[] = (int) $x[0]; }
     $done = implode(',', array_values(array_unique(array_map('intval', $done)))) ?: '0';
     $where = "(ticket_resolved_at IS NULL AND ticket_status NOT IN ($done))" . ticketNotParkedSql($mysqli);
-    if (!empty($client_access_string)) {
-        $where .= ' AND ticket_client_id IN (0,' . implode(',', array_map('intval', explode(',', (string) $client_access_string))) . ')';
-    }
+    require_once __DIR__ . '/../../includes/ticket_access.php';
+    $where .= ticketAccessSql();
     $me = (int) $session_user_id;
     $counts = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT
             SUM(ticket_assigned_to = $me AND ticket_due_at IS NOT NULL AND ticket_due_at < NOW()) AS overdue,

@@ -11,8 +11,9 @@
 #   requires into the app tree; the ones that DO load app code (admin_auth_check.php, restore_drill's cron/restore_drill.php) are run
 #   as the web user instead, never as root. The copy is taken at install time: install or re-run it only from a tree you trust.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
-#   sudo deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
+# ("$d" = a fresh download made by root: docs/DEPLOYMENT.md, "Running the server tools as root")
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
+#   bash "$d"/deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
 # The helper library this script sources is its own (next to it), never the one in the tree being copied. install.sh and
 # full-restore-deploy.sh run it for you, from a reviewed clone, and then continue from the root-owned copy.
 # The vendor RMM scripts are PINNED (IT-DS-28 residual a). The web user can rewrite vendor/, so a copy taken from it proves nothing. The
@@ -32,8 +33,28 @@
 # Re-running with none of these keeps an already-installed, still-verifying rmm/ copy unchanged (update.sh does that); after a rivet-core
 # upgrade re-run with --rmm-from-ref=<commit> (or new pins) to refresh it.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}" "$(dirname -- "${BASH_SOURCE[0]}")/lib" "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"; do
+        [ -e "${_p}" ] || continue
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
 UNITS_ONLY=0
@@ -48,6 +69,11 @@ for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPO
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 # Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
 [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
+# --fix-git-perms was removed: a .git that another account could write is not repaired in place. Nothing is sourced or changed.
+if [[ "${FIX_GIT}" -eq 1 ]]; then
+    echo "--fix-git-perms no longer changes anything. See docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"." >&2
+    exit 1
+fi
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
 # The helper library is this installer's OWN (the directory it was started from), never ${SRC}/lib: root must not source a library out
@@ -148,8 +174,20 @@ install -d -m 0755 "${DEST}/deploy.new"
     install -m "$m" -- "$f" "${DEST}/deploy.new/$f"
   done )
 if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/deploy.new" "${DEST}"; fi
+# The automatic refresh records which version this copy is. A copy that changes here is no longer that version: the record goes, so it
+# cannot be trusted by mistake (the refresher and update.sh --refresh-tooling write the new one; after a run by hand, --enable asks again).
+if [[ -f "${DEST}/refresh.state" ]] && ! diff -rq -- "${DEST}/deploy" "${DEST}/deploy.new" >/dev/null 2>&1; then
+    rm -f -- "${DEST}/refresh.state" "${DEST}/refresh.done"
+    echo "The record of the installed version was cleared. If the automatic refresh is on, run ${DEST}/deploy/auto-refresh-tooling.sh --enable again."
+fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
+fi_sources=0
+for f in "${RIVETIT_TOOL_SOURCES[@]}"; do
+    from="$(dirname "${SRC}")/${f}"
+    if [[ -f "${from}" && ! -L "${from}" ]]; then install -d -m 0755 "${DEST}/src/Ops"; install -m 0644 -- "${from}" "${DEST}/${f}"; else rm -f -- "${DEST:?}/${f}"; fi_sources=1; fi
+done
+[[ "${fi_sources}" -eq 0 || "${SRC}" == "${DEST}/deploy" ]] || echo "NOTE: ${f%/*} is not next to this copy of deploy/: apply-web-routes.sh cannot run until the tools are refreshed."
 fi
 # Root-only staging area for backups (IT-DS-twin-R11 follow-up): the web user cannot write it. 0711: traversable, names are random.
 install -d -m 0711 "${DEST}/stage"
@@ -165,21 +203,36 @@ else
     rivetit_record_web_user "${WEB_USER}" "${DEST}" || exit 1
 fi
 # The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
-# This always PRINTS what would change; it changes it only with --fix-git-perms (and only when run as root).
+# This only reports. What another account could write may hold planted settings, so there is no repair in place.
 APP="${APP_ARG:-$(dirname "${SRC}")}"
 if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
-    mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
-    if [[ "${#BADGIT[@]}" -gt 0 ]]; then
-        echo "Git guard: ${#BADGIT[@]}+ entries under ${APP}/.git are not owned by '${GOWNER}' or are group/other-writable (Update App and update.sh will refuse)."
-        echo "  Would run: chown -R -h ${GOWNER} '${APP}/.git' && find -P '${APP}/.git' ! -type l -exec chmod go-w {} +"
-        if [[ "${FIX_GIT}" -eq 1 && "${EUID}" -eq 0 ]]; then
-            chown -R -h "${GOWNER}" "${APP}/.git" && find -P "${APP}/.git" ! -type l -exec chmod go-w {} + && echo "  Done."
-        else
-            echo "  Not changed. Re-run as root with --fix-git-perms to apply it."
-        fi
+    # Serious: a link, another owner, world-writable, or .git or .git/config writable by someone else (those last make updates refuse).
+    # Group write elsewhere matters only when the group or an ACL reaches another account (rivetit_group_write_shared).
+    bad=""; why=""
+    if [[ -L "${APP}/.git" ]]; then bad="${APP}/.git"; why="a link"
+    elif [[ -L "${APP}/.git/config" ]]; then bad="${APP}/.git/config"; why="a link"; fi
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" ! -user "${GOWNER}" ! -type l -print -quit 2>/dev/null || true)"; why="not owned by '${GOWNER}'"; }
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" -perm -002 ! -type l -print -quit 2>/dev/null || true)"; why="writable by everyone"; }
+    [[ -n "${bad}" ]] || { bad="$(find -P "${APP}/.git" "${APP}/.git/config" -maxdepth 0 -perm -020 -print0 2>/dev/null | rivetit_group_write_shared "${GOWNER}")"; why="writable by another account through its group or an ACL"; }
+    # For an owner with administrator rights update.sh refuses these parts too.
+    if [[ -z "${bad}" ]] && { [[ "$(id -u -- "${GOWNER}")" == 0 ]] || rivetit_user_sudo_capable "${GOWNER}" >/dev/null; }; then
+        parts=(); for p in "${RIVETIT_GIT_CODE_PARTS[@]}"; do [[ ! -e "${APP}/${p}" ]] || parts+=("${APP}/${p}"); done
+        [[ ${#parts[@]} -eq 0 ]] || bad="$( { find -P "${parts[@]}" -perm -020 ! -type l -print0 2>/dev/null || true; } | rivetit_group_write_shared "${GOWNER}")"
+        why="writable by another account, while '${GOWNER}' has administrator rights"
+    fi
+    if [[ -n "${bad}" ]]; then
+        echo "Git guard: found ${bad}, which is ${why} (Update App and update.sh will refuse)."
+        echo "  Another account could have changed this code. Do not run git there. Make a backup, set up a fresh installation from the official"
+        echo "  address and restore the backup there: docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
     else
-        echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
+        shared="$( { find -P "${APP}/.git" -perm -020 ! -type l -print0 2>/dev/null || true; } | rivetit_group_write_shared "${GOWNER}")"
+        if [[ -n "${shared}" ]]; then
+            echo "Git guard: found ${shared}, which belongs to '${GOWNER}' and is writable by another account through its group or an ACL."
+            echo "  A reinstall is not needed for this alone. Check who is in that group."
+        else
+            echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not writable by any other account."
+        fi
     fi
 fi
 # The vendor RMM PostgreSQL scripts: a root-owned, hash-pinned copy outside the app tree (see the header). Never installed unpinned.

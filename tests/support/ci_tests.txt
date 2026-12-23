@@ -1,5 +1,6 @@
 # Scratch-database tests that pass in CI. Add new tests here. Left out ones: ci_excluded.md
 tests/admin_firebase_key_ds15_73.php
+tests/assetlinks_release_only.php
 tests/admin_localization_tz_ds36.php
 tests/admin_login_key_ds77_146_147.php
 tests/admin_mail_imap_tls_ds37.php
@@ -44,6 +45,16 @@ tests/credential_revoke_matrix_ds17.php
 tests/csp_inline_handlers.php
 tests/db_hot_query_indexes_i96.php
 tests/deploy_admin_zip_signature_ds8.sh
+tests/deploy_git_perms.sh
+tests/deploy_auto_refresh.sh
+tests/deploy_group_write.sh
+tests/deploy_no_root_from_app.sh
+tests/deploy_lock_handles.sh
+tests/deploy_key_tool.sh
+tests/deploy_update_owner.sh
+tests/deploy_uploads_swap.sh
+tests/deploy_update_owner_includes.php
+tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh
 tests/deploy_cron_nginx_ds49_50.sh
 tests/deploy_cronmgr_helper_hardening.sh
@@ -178,7 +189,11 @@ tests/it_api_direct_call_test.php
 tests/it_ds_b_api.php
 tests/it_restore_new_server.sh
 tests/it_restore_uploads_guard.php
+tests/it_restore_database_check.sh
 tests/it_sql_restore.php
+tests/pg_dump_env_password.php
+tests/backup_rmm_pg_script.sh
+tests/it_wizard_restore.sh
 tests/it_rmm_release_rows_test.php
 tests/it_rt10_backup_views.php
 tests/it_rt10_crash_dedupe.php
@@ -361,6 +376,9 @@ tests/it_rt2_delta13_mkdir_guards.php
 tests/it_rt2_portal_mfa_enrol_password.php
 tests/it_rt2_rmm4_legacy_scripts.php
 tests/it_rt2_rmm5_json_for_script.php
+tests/it_metric_checkin_repeat.php
+tests/it_metric_collector_batches.php
+tests/it_metric_retention.php
 tests/it_rt2_setup_cli_keyfile_guard.php
 tests/it_rt2_setup_cli_scratch_keyfile.php
 tests/it_rt2_setup_restore_htaccess.php
@@ -504,6 +522,7 @@ tests/quality_ssrf.php
 tests/redis_isolation_scan.php
 tests/reports_bootstrap.php
 tests/reports_department_scope.php
+tests/crypto_registry_complete.php
 tests/restore_manifest_key.php
 tests/rivetdocs_link.php
 tests/rmm_asset_lifecycle.php
@@ -513,6 +532,8 @@ tests/rmm_device_groups.php
 tests/rmm_display_name.php
 tests/rmm_longpoll_cap_test.php
 tests/rmm_pg_credential_no_plaintext_test.php
+tests/rmm_sched_time_test.php
+tests/rmm_sched_ui_test.php
 tests/rmm_script_create_restricted_test.php
 tests/rr2_outtake_gate_names.php
 tests/rr3_outtake_close_by_name.php
@@ -552,6 +573,8 @@ tests/secauthz_inj_9.php
 tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
+tests/security_key_retire.php
+tests/unreadable_values_kept.php
 tests/security_login_http.php
 tests/security_mfa.php
 tests/security_passwords.php
@@ -586,6 +609,13 @@ tests/it_patching_layout_test.php
 tests/it_portal_home_test.php
 tests/it_alerts_phone_test.php
 tests/it_ticket_phone_test.php
+tests/it_ticket_access_test.php
+tests/it_sec_connection_form_test.php
+tests/it_nested_forms_test.php
+tests/it_csv_exports_run_test.php
+tests/it_ticket_not_found_test.php
+tests/it_csv_access_test.php
 tests/it_departments_phone_test.php
 tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php
+tests/it_report_unassigned_test.php

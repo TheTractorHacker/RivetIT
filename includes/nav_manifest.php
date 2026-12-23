@@ -280,9 +280,6 @@ function rivetNavEntryAllowed(string $entryId): bool
 function rivetNavExtraAbilities(): array
 {
     return [
-        'patching_software' => ['patch_compliance' => 'patch.view', 'patch_approvals' => 'patch.view', 'patch_policies' => 'patch.view',
-            'catalog' => 'software.view', 'assignments' => 'software.view', 'software_report' => 'software.view'],
-        'logs' => ['*' => 'job.run_saved'],
         'security' => ['*' => 'security.view'],
     ];
 }

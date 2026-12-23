@@ -5,6 +5,8 @@
  * signed-in user (includes/rmm_sw_ui.php), which applies the abilities and the department scope.
  */
 
+$page_extra_css = ['/css/itflow_patching.css'];   // this page's own rules (includes/header.php)
+
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm');
 require_once dirname(__DIR__) . '/includes/rmm_sw_ui.php';
@@ -15,6 +17,9 @@ $ctx = rivetRmmSwPage($mysqli, (int) $session_user_id, (string) $session_name); 
 if ($ctx === null) {
     return;
 }
+// .rv-stack: the view's tables become one card per row on a phone (js/app.js labels them, css/itflow_patching.css).
+echo '<div class="rv-stack">';
 echo rivetRmmSwAssignmentsPage(rivetRmmSwAssignmentsView($ctx, $_GET));
+echo '</div>';
 
 require_once "../includes/footer.php";

@@ -335,6 +335,16 @@ $installation_id = randomString(32);
 // preserve, and always mints its own.
 $settings_enc_key = $options['settings-enc-key'] ?? bin2hex(random_bytes(32));
 
+// db.sql replaces same-named tables: only into an empty database, or one this setup already started on. --config-only writes no data.
+require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+if (!$config_only) {
+    if (!rivetDatabaseIsOwnOrEmpty($conn, $installation_id)) {
+        fwrite(STDERR, "The database '$database' holds data that is not this installation's, so setup will not write into it. Use an empty database.\n");
+        exit(1);
+    }
+    rivetDatabaseSetMark($conn, RIVET_DATABASE_SETUP_MARK);
+}
+
 $new_config = "<?php\n\n";
 $new_config .= "\$dbhost = " . var_export($host, true) . ";\n";
 $new_config .= "\$dbusername = " . var_export($username, true) . ";\n";
@@ -551,6 +561,8 @@ mysqli_query($mysqli,"UPDATE settings SET config_timezone = '$timezone' WHERE co
 // Telemetry was removed: this used to optionally POST installation/company details to the upstream
 // ITFlow project's telemetry.itflow.org. RivetIT sends nothing anywhere; config_telemetry keeps its
 // schema default (0).
+
+rivetDatabaseSetMark($mysqli, rivetDatabaseMark($installation_id, (string) $database));
 
 // finalize config
 $myfile = fopen("../config.php", "a");

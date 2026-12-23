@@ -125,6 +125,13 @@ if (isset($_POST['add_database'])) {
         exit("<b>Database connection failed - please check and try again</b> <br> <br>" . mysqli_connect_error());
     }
 
+    // db.sql replaces same-named tables: only into an empty database, or one this setup already started on.
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    if (!rivetDatabaseIsOwnOrEmpty($conn, $installation_id)) {
+        die("The database holds data that is not this installation's, so setup will not write into it. Use an empty database.");
+    }
+    rivetDatabaseSetMark($conn, RIVET_DATABASE_SETUP_MARK);
+
     $new_config = "<?php\n\n";
     $new_config .= "\$dbhost = " . var_export($host, true) . ";\n";
     $new_config .= "\$dbusername = " . var_export($username, true) . ";\n";
@@ -148,6 +155,8 @@ if (isset($_POST['add_database'])) {
 
     if (file_put_contents("../config.php", $new_config) !== false && file_exists('../config.php')) {
 
+        // PHP may still hold an earlier config.php: what is read here must be the file just written, or the database is marked for another install.
+        setupConfigChanged(realpath("../config.php") ?: "../config.php");
         include "../config.php";
 
         // The key file (RivetCore\Crypto, docs/KEY_MANAGEMENT.md): a new install starts on it. The config.php key above becomes kid k1, so
@@ -179,6 +188,8 @@ if (isset($_POST['add_database'])) {
                 $templine = '';
             }
         }
+
+        rivetDatabaseSetMark($mysqli, rivetDatabaseMark($installation_id, (string) $database));
 
         $_SESSION['alert_message'] = "Database successfully added, now lets add a user." . (($key_file_result['status'] ?? '') === 'failed' ? " Note: " . $key_file_result['message'] : '');
         header("Location: ?user");
@@ -287,6 +298,7 @@ if (isset($_POST['restore'])) {
     $tempFilesize = (int) @filesize($tempZip);
     $diskBudget = new SetupDiskBudget(sys_get_temp_dir(), min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));
     register_shutdown_function(static function () use ($diskBudget): void { $diskBudget->release(); });
+    $hasPostgresStore = $zip->locateName('rmm-postgres.dump') !== false;
     $extractWhy = setupExtractOuterZip($zip, $tempDir, $tempFilesize, $diskBudget);
     if ($extractWhy !== null) {
         $zip->close();
@@ -342,6 +354,9 @@ if (isset($_POST['restore'])) {
         'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
         'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore
         'skip_runnable' => true,
+        'browser_rules' => true,
+        'max_file_bytes' => 500 * 1024 * 1024,   // what the application accepts as one upload
+        'quarantine' => "$tempDir/quarantine",   // kept for good only once the restore has gone through
     ]);
     $stageZip->close();
     if (!$stageResult['ok']) {
@@ -350,6 +365,56 @@ if (isset($_POST['restore'])) {
             return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
         }, $stageResult['issues'] ?? []);
         die("uploads.zip failed validation; nothing was changed:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    }
+
+    // Everything that could stop the files from being put back is settled here, before anything is changed. Files of a type that is not restored
+    // are left out only when the operator says so; .htaccess and .user.ini of the backup are never written and do not ask.
+    $held = array_filter($stageResult['skipped'], static fn (string $why, string $path): bool => $why !== 'server configuration or guard file' || basename($path) === 'index.php', ARRAY_FILTER_USE_BOTH);
+    if ($held && empty($_POST['skip_blocked_files'])) {
+        deleteDir($tempDir);
+        $lines = [];
+        foreach ($held as $path => $why) {
+            $lines[] = htmlspecialchars("$path: $why", ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+        die("Nothing was restored: these files of the backup are of a type that is not restored:<br>" . implode("<br>", $lines)
+            . "<br><br>To restore everything else, go back, tick \"Restore without these files\" and send the backup again. They stay in the backup zip.");
+    }
+    $uploadDir = rtrim(__DIR__ . "/../uploads", '/\\') . '/';
+    $stagedFiles = iterator_count(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stageDir, FilesystemIterator::SKIP_DOTS)));
+    $problem = !$stagedFiles && !$stageResult['guards'] ? 'uploads.zip holds no files to restore' : setupUploadsTargetProblem($uploadDir, $stageDir);
+    if ($problem !== null) {
+        deleteDir($tempDir);
+        die("Nothing was restored: " . htmlspecialchars($problem, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ".");
+    }
+
+    // The backup passphrase opens the manifest (the settings key). Checked before anything changes: without it the restore would succeed
+    // with every saved secret unreadable, so going on is an explicit choice.
+    if (is_file("$tempDir/backup-manifest.json.enc") && empty($_POST['restore_without_settings_key'])
+        && !setupManifestOpens("$tempDir/backup-manifest.json.enc", trim((string) ($_POST['backup_passphrase'] ?? '')))) {
+        deleteDir($tempDir);
+        die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
+    }
+
+    // The browser cannot load the PostgreSQL store of the device history: leaving it out is an explicit choice, never silent.
+    if ($hasPostgresStore && empty($_POST['restore_without_rmm_history'])) {
+        deleteDir($tempDir);
+        die("Nothing was restored: this backup holds the device history in PostgreSQL, which this page cannot restore. Restore it with deploy/restore_admin_zip.sh, or tick \"Restore without the device history\" on the restore page.");
+    }
+
+    // Before anything is dropped: the database must be this installation's own, or empty, or named by the operator.
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    if (rivetDatabaseIsSystem((string) ($database ?? ''))) {
+        deleteDir($tempDir);
+        die('Nothing was restored: config.php names a database of the server itself, which is never a restore target.');
+    }
+    if (!rivetDatabaseIsOwnOrEmpty($mysqli, (string) ($installation_id ?? ''))
+        && (string) ($_POST['confirm_database'] ?? '') !== (string) ($database ?? '')) {
+        deleteDir($tempDir);
+        $others = rivetDatabaseUnknownTables($mysqli);
+        if ($others) {
+            die("Nothing was restored: the database also holds tables that are not this application's, such as: " . htmlspecialchars(implode(', ', array_slice($others, 0, 3)), ENT_QUOTES, 'UTF-8') . ". A restore deletes everything in the database. To go on anyway, type its name in the \"Database name\" field of the restore page.");
+        }
+        die("Nothing was restored: the database holds data and is not marked as this installation's own, and a restore deletes all of it. If it really is this installation's database, type its name in the \"Database name\" field of the restore page.");
     }
 
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
@@ -403,6 +468,9 @@ if (isset($_POST['restore'])) {
             }
         }
         mysqli_query($mysqli, "SET FOREIGN_KEY_CHECKS = 1");
+        if (!empty($installation_id)) {
+            rivetDatabaseSetMark($mysqli, rivetDatabaseMark((string) $installation_id, (string) $database));
+        }
 
         try {
             importSqlFile($mysqli, $sqlPath, $restoreCtx);
@@ -422,71 +490,7 @@ if (isset($_POST['restore'])) {
         die("Missing db.sql in the backup archive.");
     }
 
-    // ---------- 5) Restore uploads directory ----------
-    $uploadDir  = rtrim(__DIR__ . "/../uploads", '/\\') . '/';
-    $uploadsZip = "$tempDir/uploads.zip";
-
-    if (!file_exists($uploadsZip)) {
-        deleteDir($tempDir);
-        die("Missing uploads.zip in the backup archive.");
-    }
-
-    // Ensure uploads dir exists then clean it
-    if (!is_dir($uploadDir)) {
-        if (!mkdir($uploadDir, 0750, true)) {
-            deleteDir($tempDir);
-            die("Failed to create uploads directory.");
-        }
-    } else {
-        foreach (new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::CHILD_FIRST
-        ) as $item) {
-            $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
-        }
-    }
-
-    // Copy the already validated staging tree into uploads/.
-    $stageReal = realpath($stageDir);
-    if ($stageReal !== false) {
-        foreach (new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($stageReal, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        ) as $node) {
-            $rel = substr($node->getPathname(), strlen($stageReal) + 1);
-            $dest = $uploadDir . $rel;
-            if ($node->isLink()) { continue; }
-            if ($node->isDir()) { @mkdir($dest, 0750, true); uploadFolderGuard($dest); continue; }   // IT-RT2 (IT-DELTA-13): an old backup has no index.php guards
-            @mkdir(dirname($dest), 0750, true);
-            if (!copy($node->getPathname(), $dest)) {
-                deleteDir($tempDir);
-                die("Failed to place a restored upload file.");
-            }
-            @chmod($dest, 0640);
-        }
-    }
-    uploadFolderGuard(rtrim($uploadDir, '/\\'));
-    rivetUploadWriteGuards($uploadDir, $stageResult['guards']);   // our own guard files, in every upload folder
-
-    // Verify uploads isn’t empty
-    $hasFiles = false;
-    $fileCount = 0; $dirCount = 0;
-    if (is_dir($uploadDir)) {
-        $it = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        );
-        foreach ($it as $node) {
-            if ($node->isDir()) $dirCount++;
-            else { $fileCount++; $hasFiles = true; }
-        }
-    }
-    if (!$hasFiles) {
-        deleteDir($tempDir);
-        die("Uploads restore appears empty after extraction.");
-    }
-
-    // ---------- 5b) Recover settings_enc_key from the backup's manifest ----------
+    // ---------- 5) (before the uploads, so the site works whatever happens to them) Recover settings_enc_key from the backup's manifest ----------
     // See applyManifestSettingsEncKey()'s own doc comment (setup_functions.php) for why this
     // matters: without it, a restore onto any config.php other than this backup's own original
     // one leaves every encrypted settings column (SMTP/IMAP passwords, RMM/webhook secrets, the
@@ -508,27 +512,79 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    // ---------- 7) Cleanup temp ----------
-    deleteDir($tempDir);
-
-    // ---------- 8) Finalize setup flag (append safely) ----------
+    // ---------- Finalize setup flag (append safely) ----------
     $append = "\n\$config_enable_setup = 0;\n\n";
-    if (!@file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX)) {
-        $_SESSION['alert_message'] = "Backup restored ($fileCount files, $dirCount folders), but couldn't update setup flag — please set \$config_enable_setup = 0 in config.php.";
-    } else {
+    $flagSet = (bool) @file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX);
+    if ($flagSet) {
         setupConfigChanged($configPath);
-        $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
-    $_SESSION['alert_message'] .= htmlspecialchars(setupQuarantineReport($mysqli, $stageResult['skipped'], $stageResult['quarantine']), ENT_QUOTES, 'UTF-8');
+    // ---------- 6) Restore uploads directory ----------
+    $uploadsZip = "$tempDir/uploads.zip";
+
+    if (!file_exists($uploadsZip)) {
+        deleteDir($tempDir);
+        die("Missing uploads.zip in the backup archive.");
+    }
+
+    $notRestored = setupPublishUploads($stageDir, $uploadDir, $stageResult['guards']);
+
+    $fileCount = 0; $dirCount = 0;
+    if (is_dir($uploadDir)) {
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($uploadDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST,
+            RecursiveIteratorIterator::CATCH_GET_CHILD
+        );
+        foreach ($it as $node) {
+            if ($node->isDir()) $dirCount++;
+            else $fileCount++;
+        }
+    }
+    $_SESSION['alert_message'] = ($notRestored ? "The database was restored, but not all files were ($fileCount files, $dirCount folders in uploads)."
+        : "Full backup restored successfully ($fileCount files, $dirCount folders).")
+        . ($flagSet ? '' : " The setup flag could not be updated: please set \$config_enable_setup = 0 in config.php.");
+
+    $keptIn = setupQuarantineDir();
+    try {
+        setupPublishQuarantine("$tempDir/quarantine", $keptIn);
+        $_SESSION['alert_message'] .= htmlspecialchars(setupQuarantineReport($mysqli, $stageResult['skipped'], $keptIn), ENT_QUOTES, 'UTF-8');
+    } catch (Throwable $e) {
+        error_log('Restore: ' . $e->getMessage());
+        $_SESSION['alert_message'] .= ' Some files were not put back into uploads and could not be kept either; they are still in the backup.';
+    }
+    deleteDir($tempDir);
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
     // so a browser restore that recovers (or fails to recover) settings_enc_key is exactly as
     // visible as one that succeeds/fails the setup-flag write.
     $_SESSION['alert_message'] .= ' ' . $manifestResult['message'];
 
     // ---------- 9) Done ----------
-    if ($versionGate['warning'] !== '') {
-        // Shown here: the login page does not print session messages.
-        exit('<p>Backup restored.</p><p>' . $_SESSION['alert_message'] . '</p><p><strong>' . htmlspecialchars($versionGate['warning'], ENT_QUOTES, 'UTF-8') . '</strong></p><p><a href="../login.php">Continue to sign in</a></p>');
+    if ($stageResult['skipped'] || $notRestored || $versionGate['warning'] !== '') {
+        // Said here, on a page of its own: the sign-in page shows no message.
+        $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $title = $notRestored ? 'Database restored, some files were not' : 'Backup restored';
+        echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' . $h($title) . '</title></head><body><h1>' . $h($title) . '</h1><p>'
+            . $h(htmlspecialchars_decode($_SESSION['alert_message'], ENT_QUOTES)) . '</p>';
+        if ($versionGate['warning'] !== '') {
+            echo '<p><strong>' . $h($versionGate['warning']) . '</strong></p>';
+        }
+        if ($notRestored) {
+            echo '<h2>The database was restored, these files were not:</h2><ul>';
+            foreach (array_slice($notRestored, 0, 50) as $path) {
+                echo '<li>' . $h($path) . '</li>';
+            }
+            echo (count($notRestored) > 50 ? '<li>' . $h('and ' . (count($notRestored) - 50) . ' more') . '</li>' : '') . '</ul>';
+            echo setupFinishRestoreHtml(dirname(__DIR__));
+        }
+        if ($stageResult['skipped']) {
+            echo '<h2>Not put back into uploads</h2><ul>';
+            foreach ($stageResult['skipped'] as $path => $why) {
+                echo '<li>' . $h("$path: $why") . '</li>';
+            }
+            echo '</ul>';
+        }
+        echo '<p><a href="../login.php">Continue to sign in</a></p></body></html>';
+        exit;
     }
     header("Location: ../login.php");
     exit;
@@ -1474,12 +1530,28 @@ if (isset($_POST['add_telemetry'])) {
                                             passwords, RMM/webhook secrets and the credential vault will <strong>not</strong> be readable afterwards.</label>
                                         </div>
                                     </div>
+                                    <div class="form-check mt-2">
+                                        <input type="checkbox" class="form-check-input" name="restore_without_rmm_history" id="restore_without_rmm_history" value="1">
+                                        <label class="form-check-label" for="restore_without_rmm_history">Restore without the device history (only asked for when the backup holds a PostgreSQL store).
+                                        That history will <strong>not</strong> be restored.</label>
+                                    </div>
+                                    <div class="form-check mt-2">
+                                        <input type="checkbox" class="form-check-input" name="skip_blocked_files" id="skip_blocked_files" value="1">
+                                        <label class="form-check-label" for="skip_blocked_files">Restore without these files (only when the restore names files of a type it does not restore;
+                                        they stay in the backup zip).</label>
+                                    </div>
                                     <div class="form-group mt-3">
                                         <label>Original settings key <span class="text-muted">(only for a backup whose manifest has no key)</span></label>
                                         <input type="text" class="form-control font-monospace" name="settings_enc_key"
                                                autocomplete="off" spellcheck="false" placeholder="the old config.php's $config_settings_enc_key value">
                                         <p class="text-muted mt-1 mb-0"><small>Backups always encrypt the key inside the manifest. Only an old-format or hand-made
                                         backup needs this. It is checked against the fingerprint stored in the backup before it is used.</small></p>
+                                    </div>
+                                    <div class="form-group mt-3">
+                                        <label>Database name <span class="text-muted">(only if the restore asks for it)</span></label>
+                                        <input type="text" class="form-control" name="confirm_database" autocomplete="off" spellcheck="false">
+                                        <p class="text-muted mt-1 mb-0"><small>A restore deletes everything in the database. Type its name when the database holds data that
+                                        is not marked as this installation's own.</small></p>
                                     </div>
                                     <div class="form-check mt-3">
                                         <input type="checkbox" class="form-check-input" name="restore_even_if_version_unknown" id="restore_even_if_version_unknown" value="1">

@@ -449,3 +449,17 @@ main .table.words-whole :is(th, td), main .table.words-whole :is(th, td) :where(
 main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break), main .table.words-whole :is(td.font-monospace, td.text-break),
 main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break) :where(div, span, a) { overflow-wrap: anywhere !important; }
 main .table.words-whole.words-tight > * > tr > :is(th, td) { padding-left: .3rem !important; padding-right: .3rem !important; }
+
+/* E-mail addresses wrap at the break points js/app.js puts in (after "@" and "."); only a part longer than its box breaks elsewhere. */
+main a.email-wrap.email-wrap[href^="mailto:"] { overflow-wrap: break-word !important; word-break: normal !important; }
+
+/* Phones: a section's tabs are one line that scrolls sideways (as on the Security pages); js/app.js brings the open one into view. */
+@media (max-width: 767.98px) {
+    main ul.nav-manifest-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+    main ul.nav-manifest-tabs > li { flex: 0 0 auto; }
+}
+
+/* A multi-select before Tom Select has taken it over is a tall listbox: hold it at one control's height so the filter rows do not jump while the page loads.
+   If nothing has taken it over after 8 seconds (script error or blocked), the animation opens it again, so it is never left as an empty box. */
+select.select2[multiple]:not(.tomselected) { height: 2.5rem; min-height: 0; overflow: hidden; color: transparent; animation: ts-never-came 0s linear 8s forwards; }
+@keyframes ts-never-came { to { height: 8rem; overflow: auto; color: var(--bs-body-color, #1b2430); } }

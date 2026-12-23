@@ -46,6 +46,7 @@ run(){ local s="$1"; shift; rm -rf "$T/tmp" "$T/touched" "$T"/restore-quarantine
         T="$1"; source "$2"; shift 2
         require_root(){ :; }; setup_logging(){ :; }; command_exists(){ return 0; }; mysql_require_sandbox(){ :; }; log(){ :; }
         read_app_config(){ DB_NAME=testdb; }; LOG_FILE="$T/restore.log"
+        restore_require_own_database(){ :; }; restore_mark_database(){ :; }; rivetit_require_app_grants(){ :; }   # these need a database server; they have their own tests
         for f in preflight_database run_pre_restore_backup import_database restore_uploads apply_settings_enc_key install_key_file restore_postgres; do
             eval "$f(){ echo $f >> \"$T/touched\"; }"
         done
