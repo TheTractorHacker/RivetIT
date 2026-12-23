@@ -154,6 +154,11 @@ if (isset($_POST['edit_software'])) {
 
     $old_primary_vendor = intval(getFieldById('software', $software_id, 'software_vendor_id'));
     enforceVendorAssignable($vendor, $client_id, $old_primary_vendor);   // an unchanged vendor always saves (history, a vendor since un-shared)
+    // a key that can't be read was shown as an empty field: empty keeps it
+    $stored_key = (string) (mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT software_key FROM software WHERE software_id = $software_id"))['software_key'] ?? '');
+    if (trim((string) ($_POST['key'] ?? '')) === '' && secUnreadable($stored_key)) {
+        $key = mysqli_real_escape_string($mysqli, $stored_key);
+    }
     mysqli_query($mysqli,"UPDATE software SET software_name = '$name', software_version = '$version', software_description = '$description', software_type = '$type', software_key = '$key', software_license_type = '$license_type', software_seats = $seats, software_purchase_reference = '$purchase_reference', software_purchase = $purchase, software_expire = $expire, software_notes = '$notes', software_vendor_id = $vendor WHERE software_id = $software_id");
     (new \ITFlow\Links\VendorRoles($mysqli))->mirrorPrimary('software', $software_id, $old_primary_vendor);
 
