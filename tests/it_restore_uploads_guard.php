@@ -77,4 +77,24 @@ $left = array_filter($run, fn($n) => is_file("$tmp/run/clients/1/$n") || @file_g
 $ok('runnable names are quarantined, not restored' . ($left ? ': ' . implode(', ', $left) : ''), !$left && count($r['skipped']) === count($run));
 $ok('the quarantine is private', (fileperms("$tmp/q2") & 0077) === 0 && (fileperms("$tmp/q2/clients/1/a.php") & 0077) === 0);
 deleteDir($tmp);
+
+// the browser restore holds back nothing the application accepts as an upload: every upload list is read from the code
+$lists = '';
+$sources = array_merge(glob("$root/{agent,agent/post,agent/user/post,admin/post,client,guest,api/v1}/*.php", GLOB_BRACE), ["$root/functions.php"]);
+foreach ($sources as $source) {
+    // the knowledge base's HTML import is converted into the article (the database): the file itself is not stored in uploads/
+    $text = str_replace("checkFileUpload(\$html_file, ['html', 'htm'])", '', (string) file_get_contents($source));
+    if (!str_contains($text, 'checkFileUpload') && !str_contains($text, 'AllowedExtensions')) {
+        continue;
+    }
+    preg_match_all('/(?:allowed\w*\s*=\s*|return |checkFileUpload\([^,]+,\s*(?:array\()?)\[?\s*((?:\'[a-z0-9]{1,8}\',?\s*)+)/is', $text, $m);
+    $lists .= implode(' ', $m[1]) . ' ';
+}
+preg_match_all("/'([a-z0-9]{1,8})'/", $lists, $found);
+$types = array_values(array_unique($found[1]));
+$held = array_values(array_filter($types, static fn (string $t): bool => rivetUploadSkipReason("clients/1/a.$t", true) !== null));
+$ok('the browser restore holds back no type in the application\'s upload lists (' . count($types) . ' read from the code)' . ($held ? ': ' . implode(' ', $held) : ''), count($types) > 30 && !$held);
+$ok('it holds back scripts and pages', array_filter(['a.sh', 'a.sh.txt', 'a.py', 'a.php.txt', 'a.html', 'a.htm', 'a.js', 'a.mjs'], static fn (string $n): bool => rivetUploadSkipReason($n, true) === null) === []);
+$ok('the command-line restore is as before for scripts and pages', array_filter(['a.sh', 'a.py', 'a.html', 'a.js'], static fn (string $n): bool => rivetUploadSkipReason($n) !== null) === []);
+
 exit($fail ? 1 : 0);
