@@ -576,6 +576,7 @@ tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
+tests/rmm_scripts_other_rmm.php
 tests/unreadable_values_kept.php
 tests/security_login_http.php
 tests/security_mfa.php

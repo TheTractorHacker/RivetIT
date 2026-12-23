@@ -4241,6 +4241,7 @@ return [
         'enabled' => 'tinyint(1)',
         'execution_context' => 'varchar(16)',
         'expires_s' => 'int(11)',
+        'include_other_rmm' => 'tinyint(1)',
         'interval_s' => 'int(11)',
         'jitter_s' => 'int(11)',
         'kind' => 'varchar(10)',
