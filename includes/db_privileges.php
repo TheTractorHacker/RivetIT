@@ -129,6 +129,10 @@ function dbGrantProblem(array $grants, string $database, string $account): strin
 /** dbGrantProblem() for the connected account; '' when it cannot be asked. */
 function dbPrivilegeProblem(mysqli $db): string
 {
+    require_once __DIR__ . '/db_engine.php';   // every update check comes through here: on MySQL nothing else matters
+    if (($engine = dbEngineProblem($db)) !== '') {
+        return $engine;
+    }
     try {
         [$database, $account] = mysqli_fetch_row(mysqli_query($db, 'SELECT DATABASE(), CURRENT_USER()'));
         // plain SHOW GRANTS: it includes an active (default) role, which "FOR CURRENT_USER()" leaves out
@@ -223,6 +227,9 @@ function updatePreflight(mysqli $db, string $dir, bool $composer): string
  */
 function updateDatabaseHeadline(?array $corePending, string $dbProblem): ?array
 {
+    if (str_starts_with($dbProblem, 'RivetIT needs MariaDB')) {
+        return ['crit', 'This database server is not MariaDB', 'RivetIT needs MariaDB 10.6 or newer, so updates cannot run here. See Checks below.'];
+    }
     if ($dbProblem !== '') {
         return ['crit', 'The database account lacks a privilege', 'Database updates cannot run until it is granted. The exact command is under Checks below.'];
     }

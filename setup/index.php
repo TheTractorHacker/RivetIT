@@ -124,6 +124,11 @@ if (isset($_POST['add_database'])) {
     if (!$conn) {
         exit("<b>Database connection failed - please check and try again</b> <br> <br>" . mysqli_connect_error());
     }
+    // before config.php or a table is written
+    require_once __DIR__ . '/../includes/db_engine.php';
+    if (($engine_problem = dbEngineProblem($conn)) !== '') {
+        exit('<b>' . nl2br(htmlspecialchars($engine_problem, ENT_QUOTES)) . '</b>');
+    }
 
     // db.sql replaces same-named tables: only into an empty database, or one this setup already started on.
     require_once __DIR__ . '/../deploy/lib/restore_guard.php';

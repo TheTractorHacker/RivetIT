@@ -595,6 +595,15 @@ apt_install_if_missing() {
     fi
 }
 
+# RivetIT needs MariaDB (its database updates do not run on MySQL). Refused before apt: installing mariadb-server over a MySQL server
+# would replace it.
+refuse_mysql_server() {
+    local v=""
+    command -v mysqld >/dev/null 2>&1 || return 0
+    v="$(mysqld --version 2>/dev/null || true)"
+    [[ -z "${v}" || "${v}" == *MariaDB* ]] || die "This machine runs MySQL (${v}). RivetIT needs MariaDB 10.6 or newer. Nothing was changed. Use a machine without MySQL, or move to MariaDB first: docs/DEPLOYMENT.md, \"RivetIT needs MariaDB\"."
+}
+
 install_packages() {
     info "Updating APT package index..."
     apt-get update -qq
@@ -811,6 +820,10 @@ provision_database() {
 [client]
 user=root
 EOF
+
+    local server_version
+    server_version="$(mysql --defaults-extra-file="${defaults_file}" -N -e 'SELECT VERSION()' 2>/dev/null || true)"
+    [[ -z "${server_version}" || "${server_version}" == *MariaDB* ]] || die "The database server is not MariaDB (it reports ${server_version}). RivetIT needs MariaDB 10.6 or newer. No database was created."
 
     # Least privilege: SELECT/INSERT/UPDATE/DELETE for normal operation, plus
     # CREATE/ALTER/DROP/INDEX because the app's own versioned migration
@@ -1672,6 +1685,7 @@ main() {
     # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
     [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
+    refuse_mysql_server
 
     if [[ -z "${APP_DIR}" ]]; then
         APP_DIR="/var/www/${DOMAIN}"

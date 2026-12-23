@@ -323,6 +323,12 @@ $conn = @mysqli_connect($host, $username, $password, $database);
 if (!$conn) {
     die("Database connection failed - " . mysqli_connect_error() . "\n");
 }
+// before config.php or a table is written
+require_once __DIR__ . '/../includes/db_engine.php';
+if (($engine_problem = dbEngineProblem($conn)) !== '') {
+    fwrite(STDERR, $engine_problem . "\n");
+    exit(1);
+}
 
 $installation_id = randomString(32);
 
