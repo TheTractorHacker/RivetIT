@@ -33,7 +33,11 @@ function backup_build_throttle_wait(int $userId): int {
 }
 
 function fwrite_ln($fh, string $s): void {
-    fwrite($fh, $s . PHP_EOL);
+    $line = $s . PHP_EOL;
+    // a full disk writes part of a line, or nothing: that dump must not pass for a backup
+    if (fwrite($fh, $line) !== strlen($line)) {
+        throw new BackupWriteFailed('The database dump could not be written (is the disk full?). No backup was made.');
+    }
 }
 
 /** Tables whose structure is backed up but whose rows are not: raw, rebuildable telemetry. */
@@ -434,16 +438,18 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 1;");
     fwrite_ln($fh, "SET UNIQUE_CHECKS = 1;");
     fwrite_ln($fh, "COMMIT;");
-    fclose($fh);
+    if (!fclose($fh)) {
+        throw new BackupWriteFailed('The database dump could not be written (is the disk full?). No backup was made.');
+    }
 }
 
 function zip_uploads(string $uploadsPath, string $zipFilePath): void {
     $zip = new ZipArchive();
     if ($zip->open($zipFilePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-        http_response_code(500); exit("Cannot create uploads zip");
+        throw new BackupWriteFailed('The uploaded files could not be packed (is the disk full?). No backup was made.');
     }
     $real = realpath($uploadsPath);
-    if (!$real || !is_dir($real)) { $zip->close(); return; }
+    if (!$real || !is_dir($real)) { @$zip->close(); return; }
     $it = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::LEAVES_ONLY
@@ -460,13 +466,17 @@ function zip_uploads(string $uploadsPath, string $zipFilePath): void {
             $zip->setCompressionName($rel, ZipArchive::CM_STORE);
         }
     }
-    $zip->close();
+    if (!@$zip->close()) {
+        throw new BackupWriteFailed('The uploaded files could not be packed (is the disk full?). No backup was made.');
+    }
 }
 
 /** Raised when a backup is requested without a usable backup passphrase. Callers show message(); cron logs it. */
 class BackupPassphraseRequired extends RuntimeException {}
 /** A store that this install keeps (the RMM PostgreSQL data store) could not be put into the backup: the run is recorded as FAILED and nothing is written. */
 class BackupStoreFailed extends RuntimeException {}
+/** The backup could not be written in full (full disk, a folder that cannot be written). A BackupStoreFailed: every caller already says so and keeps the older backups. */
+class BackupWriteFailed extends BackupStoreFailed {}
 
 /** Shortest backup passphrase the app accepts (the key that unlocks the settings key and every secret in a restore). */
 const BACKUP_PASSPHRASE_MIN_LENGTH = 16;
@@ -570,7 +580,7 @@ function build_backup_manifest(mysqli $mysqli, string $baseName, ?string $passph
         // Never silently fall back to plaintext when the admin explicitly opted into encryption -
         // fail the whole backup instead, the same way a failed mysqli/zip open does above.
         error_log('Backup: openssl manifest encryption failed: ' . implode(' ', $out));
-        http_response_code(500); exit('Cannot encrypt backup manifest');
+        throw new BackupWriteFailed('The backup manifest could not be encrypted (is the disk full?). No backup was made.');
     }
     @chmod($encFile, 0600);
     return ['name' => 'backup-manifest.json.enc', 'path' => $encFile];
@@ -662,22 +672,138 @@ function backup_rmm_postgres_reason(int $rc, string $stderr): string
 }
 
 /**
+ * '' when there is room for a backup, else why not. The dump and the uploads zip are made in the temp folder, the final zip (and ZipArchive's
+ * own working copy) in the backups folder. A server that will not say how much is free is not refused: the writes are checked anyway.
+ */
+function backup_space_problem(int $dbBytes, int $uploadBytes, string $tmpDir, string $backupDir, ?callable $free = null): string {
+    $free ??= static fn (string $dir) => function_exists('disk_free_space') ? @disk_free_space($dir) : false;
+    $one = $dbBytes + $uploadBytes + 20 * 1048576;
+    $sameDisk = (@stat($tmpDir)['dev'] ?? 0) === (@stat($backupDir)['dev'] ?? -1);
+    foreach ($sameDisk ? [$backupDir => 2 * $one] : [$tmpDir => $one, $backupDir => $one] as $dir => $need) {
+        $has = $free($dir);
+        if ($has !== false && $has < $need) {
+            return 'Not enough free disk space for a backup in ' . $dir . ': about ' . (int) ceil($need / 1048576) . ' MB are needed, '
+                . (int) floor($has / 1048576) . ' MB are free. No backup was made.';
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Removes what a killed or timed-out backup run left in the backups folder: its hidden partial zip (and ZipArchive's working copy of it). Only
+ * files older than a day, so a run that is going on is never touched.
+ */
+function backup_remove_stale_partials(string $backupDir): void {
+    foreach (@scandir($backupDir) ?: [] as $name) {
+        $path = "$backupDir/$name";
+        if (preg_match('/^\.itflow_\d{14}_(manual|auto)\.partial(\.[A-Za-z0-9]{6})?$/D', $name) && is_file($path) && !is_link($path)
+            && (int) @filemtime($path) < time() - 86400) {
+            @unlink($path);
+        }
+    }
+}
+
+/** Database (without the tables whose rows the dump leaves out) and uploaded files, in bytes, as the space check counts them. @return array{0:int,1:int} */
+function backup_source_bytes(mysqli $mysqli, string $uploadsPath): array {
+    $skip = implode(',', array_map(static fn (string $t): string => "'" . $mysqli->real_escape_string($t) . "'", BACKUP_SKIP_DATA_TABLES));
+    $r = $mysqli->query("SELECT COALESCE(SUM(data_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name NOT IN ($skip)");
+    $db = $r ? (int) ($r->fetch_row()[0] ?? 0) : 0;
+    $files = 0;
+    $real = realpath($uploadsPath);
+    if ($real !== false && is_dir($real)) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS)) as $f) {
+            if ($f->isFile() && !$f->isLink()) { $files += (int) $f->getSize(); }
+        }
+    }
+
+    return [$db, $files];
+}
+
+/**
+ * '' when the finished zip opens, holds the named entries, every entry reads back whole and the database dump ends with its last line; else what
+ * is wrong.
+ *
+ * @param list<string> $expected
+ */
+function backup_zip_problem(string $path, array $expected = ['db.sql']): string {
+    $zip = new ZipArchive();
+    if ($zip->open($path) !== true) {
+        return 'the zip does not open';
+    }
+    $why = '';
+    foreach ($expected as $name) {
+        if ($zip->locateName($name) === false) { $why = "it lacks $name"; break; }
+    }
+    for ($i = 0; $why === '' && $i < $zip->numFiles; $i++) {
+        $stat = $zip->statIndex($i);
+        $name = (string) ($stat['name'] ?? '');
+        $in = @$zip->getStream($name);
+        if ($in === false) {
+            $why = "$name cannot be read";
+            break;
+        }
+        $read = 0;
+        $tail = '';
+        while (!feof($in)) {
+            $chunk = @fread($in, 1 << 20);
+            if ($chunk === false || $chunk === '') { break; }
+            $read += strlen($chunk);
+            $tail = substr($tail . substr($chunk, -64), -64);
+        }
+        fclose($in);
+        if ($read !== (int) ($stat['size'] ?? -1)) {
+            $why = "$name is cut short";
+        } elseif ($name === 'db.sql' && !str_ends_with(rtrim($tail), 'COMMIT;')) {
+            $why = 'the database dump has no end line';
+        }
+    }
+    $zip->close();
+
+    return $why;
+}
+
+/**
  * Build a complete backup zip. Returns path to the zip (caller must delete temp files).
  * $type: 'manual' or 'auto'
  */
 function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     // Refuse before any temp file or dump is created. Throws BackupPassphraseRequired.
     $passphrase   = backup_require_passphrase();
+    backup_remove_stale_partials($backupDir);   // first: the room they take is room this run may need
     // Status record (Recovery): a failed or interrupted run is alerted, see src/Recovery/BackupStatus.php.
     $statusId     = \ITFlow\Recovery\BackupStatus::begin($mysqli, $type === 'auto' ? 'app_auto' : 'app_manual');
+    $tmp = [];   // every temporary file of this run, the unfinished zip included
+    try {
+        return backup_write_zip($mysqli, $type, $backupDir, $passphrase, $statusId, $tmp);
+    } catch (\Throwable $e) {
+        \ITFlow\Recovery\BackupStatus::finish($mysqli, $statusId, ['ok' => false, 'error' => $e instanceof BackupWriteFailed || !($e instanceof BackupStoreFailed)
+            ? $e->getMessage() : 'the RMM PostgreSQL store was not included: ' . $e->getMessage()]);
+        throw $e instanceof BackupStoreFailed ? $e : new BackupWriteFailed($e->getMessage(), 0, $e);
+    } finally {
+        foreach ($tmp as $f) { @unlink($f); }
+    }
+}
+
+/** The work of build_backup(). @param list<string> $tmp filled with the temporary files; build_backup() removes them however this ends. */
+function backup_write_zip(mysqli $mysqli, string $type, string $backupDir, string $passphrase, ?int $statusId, array &$tmp): array {
     $timestamp    = date('YmdHis');
     $baseName     = "itflow_{$timestamp}_{$type}";
     $sqlFile      = tempnam(sys_get_temp_dir(), $baseName . '_sql_');
     $uploadsZip   = tempnam(sys_get_temp_dir(), $baseName . '_upl_');
     $versionFile  = tempnam(sys_get_temp_dir(), $baseName . '_ver_');
     $finalZip     = $backupDir . "/{$baseName}.zip";
+    // written under a name the list and the retention do not see, and renamed only once it has been read back
+    $partZip      = $backupDir . "/.{$baseName}.partial";
+    array_push($tmp, $sqlFile, $uploadsZip, $versionFile, $partZip);
 
     foreach ([$sqlFile, $uploadsZip, $versionFile] as $f) @chmod($f, 0600);
+
+    [$dbBytes, $uploadBytes] = backup_source_bytes($mysqli, dirname(__DIR__, 2) . '/uploads');
+    $noRoom = backup_space_problem($dbBytes, $uploadBytes, sys_get_temp_dir(), $backupDir, $GLOBALS['backup_free_space'] ?? null);
+    if ($noRoom !== '') {
+        throw new BackupWriteFailed($noRoom);
+    }
 
     $ledgerHead = null;
     dump_database_streaming($mysqli, $sqlFile, $ledgerHead);
@@ -702,11 +828,14 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
 
     $manifest   = build_backup_manifest($mysqli, $baseName, $passphrase);
     $meta      .= "Manifest: {$manifest['name']} (encrypted with the saved backup passphrase)\n";
-    file_put_contents($versionFile, $meta);
+    $tmp[] = $manifest['path'];
+    if (file_put_contents($versionFile, $meta) !== strlen($meta)) {
+        throw new BackupWriteFailed('The backup could not be written (is the disk full?). No backup was made.');
+    }
 
     $final = new ZipArchive();
-    if ($final->open($finalZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-        http_response_code(500); exit("Cannot create backup zip");
+    if ($final->open($partZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        throw new BackupWriteFailed('The backup zip could not be created in the backups folder. No backup was made.');
     }
     $final->addFile($sqlFile,         'db.sql');
     $final->addFile($uploadsZip,      'uploads.zip');
@@ -719,12 +848,11 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if (class_exists(\RivetCore\Rmm\Store\BackupHook::class)) {
         $pgFile = tempnam(sys_get_temp_dir(), $baseName . '_pg_');
         @chmod($pgFile, 0600);
+        $tmp[] = $pgFile;
         $pgError = null;
         $pgDump = backup_rmm_postgres_dump($mysqli, $pgFile, $pgError);
         if ($pgDump === false) {
-            $final->close();
-            foreach ([$finalZip, $sqlFile, $uploadsZip, $versionFile, $manifest['path'], $pgFile] as $f) { @unlink($f); }
-            \ITFlow\Recovery\BackupStatus::finish($mysqli, $statusId, ['ok' => false, 'error' => 'the RMM PostgreSQL store was not included: ' . $pgError]);
+            @$final->close();
             throw new BackupStoreFailed('The backup was NOT written: ' . $pgError);
         }
         if ($pgDump === true) {
@@ -735,6 +863,7 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     // Table snapshot for the restore drill (table-snapshot.json, counts only, no secrets). Separate from the manifest on purpose.
     $snapshotFile = \ITFlow\Recovery\TableSnapshot::toTempFile($mysqli, $baseName);
     if ($snapshotFile !== null) {
+        $tmp[] = $snapshotFile;
         $final->addFile($snapshotFile, \ITFlow\Recovery\TableSnapshot::ENTRY);
     }
     // IT-DS-8: sign every entry (name + SHA-256) with an HMAC keyed from the settings key, in its own clear-text entry, so deploy/restore_admin_zip.sh
@@ -748,14 +877,19 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     } else {
         error_log('Backup: no settings key available, the zip is not signed (restore_admin_zip.sh will need --allow-unsigned).');
     }
-    $zipClosed = $final->close();
-    @chmod($finalZip, 0640);
+    if (!@$final->close()) {
+        throw new BackupWriteFailed('The backup zip could not be written out (is the disk full, or a file gone from uploads/?). No backup was made.');
+    }
+    $problem = backup_zip_problem($partZip, array_keys($signed));
+    if ($problem !== '') {
+        throw new BackupWriteFailed("The backup zip is not usable: $problem. No backup was made.");
+    }
+    @chmod($partZip, 0640);
+    if (!@rename($partZip, $finalZip)) {
+        throw new BackupWriteFailed('The finished backup could not be given its name in the backups folder. No backup was made.');
+    }
 
-    @unlink($sqlFile); @unlink($uploadsZip); @unlink($versionFile); @unlink($manifest['path']);
-    if ($pgFile !== null) { @unlink($pgFile); }
-    if ($snapshotFile !== null) { @unlink($snapshotFile); }
-
-    $zipOk = $zipClosed && is_file($finalZip) && filesize($finalZip) > 0;
+    $zipOk = is_file($finalZip) && filesize($finalZip) > 0;
     if ($zipOk && $restorable === null) {
         @unlink($finalZip . '.unrestorable');   // IT-RT16: a stale marker of an earlier, refused run of the same name must not make a good zip look refused
     }
