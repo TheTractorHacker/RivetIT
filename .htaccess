@@ -1,5 +1,7 @@
 # Prevent access to .git, .github, and config.php
 RedirectMatch 404 ^/(\.git|\.github|config\.php|config/)
+# Temporary copies of config.php made while it is rewritten.
+RedirectMatch 404 /\.config\.php\.
 
 # Remote MCP entry and OAuth protected-resource discovery.
 RewriteEngine On

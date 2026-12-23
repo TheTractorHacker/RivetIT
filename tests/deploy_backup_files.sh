@@ -88,7 +88,7 @@ sed -n '/^# 2\. root/,$p' "$ROOT/deploy/restore_drill.sh" | grep -E '(sha256sum|
 echo "-- settings key"
 HEX="$(printf 'ab%.0s' {1..16})"; mkdir -p "$T/k"; printf "<?php\n\$config_settings_enc_key = 'aa';\n" > "$T/k/config.php"; chmod 640 "$T/k/config.php"
 o="$(run "as_app_user() { shift; printf '%s\n' \"\$*\" >> \"$T/calls\"; \"\$@\"; }; apply_settings_enc_key \"$T/k/config.php\" $HEX")"
-grep -q "'$HEX';" "$T/k/config.php" && grep -q '^sed -i' "$T/calls" && ! grep -q "$HEX" "$T/calls" && [[ "$(stat -c %a "$T/k/config.php")" == 640 ]] \
+grep -q "'$HEX';" "$T/k/config.php" && grep -q '^bash -c' "$T/calls" && ! grep -q "$HEX" "$T/calls" && [[ "$(stat -c %a "$T/k/config.php")" == 640 ]] \
     && ok "rewritten as the web account, mode kept, key not on a command line" || bad "key: $o / $(cat "$T/calls")"
 
 echo "-- safety backup verdict"
