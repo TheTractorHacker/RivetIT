@@ -142,6 +142,10 @@ final class RewrapService
             while (($items = $source->next($cursor, 500)) !== []) {
                 foreach ($items as $item) {
                     $label = $envelope->label($item->ciphertext);
+                    // text that only begins like a sealed value (too short to hold a nonce and a tag) names no key
+                    if (str_starts_with($label, 'v3:') && strlen((string) base64_decode(explode(':', $item->ciphertext, 3)[2], true)) < 29) {
+                        $label = 'unknown';
+                    }
                     if ($label === 'empty') {
                         continue;
                     }

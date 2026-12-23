@@ -73,13 +73,53 @@ $missing = \ITFlow\Platform\Nightly::checkSealedKeys($db);
 $ok(($missing[$gone] ?? 0) >= 4, 'a removed key is noticed, with the number of values (' . ($missing[$gone] ?? 0) . ')');
 $ok((int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 1, 'and an alert is raised');
 preg_match('/<!-- repair-script -->\n```bash\n(.*?)\n```/s', (string) file_get_contents("$root/docs/KEY_MANAGEMENT.md"), $m);
-$script = str_replace(['sudo python3 -I - /etc/rivetit/keys.json /root/keys-copy.json k1'], ['python3 -I - ' . escapeshellarg("$tmp/keys.json") . ' ' . escapeshellarg("$tmp/older.json") . ' ' . escapeshellarg($gone)], $m[1] ?? 'exit 1');
-file_put_contents("$tmp/repair.sh", $script);
-exec('bash ' . escapeshellarg("$tmp/repair.sh") . ' 2>&1', $out, $code);
-$ok($code === 0, 'the documented script runs (' . implode(' ', $out) . ')');
+$repair = static function (string $old, string $kid, string $more = '') use ($m, $tmp, $root): array {
+    $line = 'python3 -I - ' . escapeshellarg("$tmp/keys.json") . ' ' . escapeshellarg($old) . ' ' . escapeshellarg($kid) . ' ' . escapeshellarg($root) . ' www-data ' . $more;
+    file_put_contents("$tmp/repair.sh", str_replace('sudo python3 -I - /etc/rivetit/keys.json /root/keys-copy.json k1 /var/www/rivetit www-data', $line, $m[1] ?? 'exit 1'));
+    $out = [];
+    // the script gives the app's check a clean environment, so the private test server's socket goes in through a php of our own on PATH
+    file_put_contents("$tmp/php", "#!/bin/sh\nexec " . PHP_BINARY . " -d mysqli.default_socket=" . escapeshellarg((string) getenv('RIVETIT_TEST_DB_SOCK')) . " \"\$@\"\n");
+    chmod("$tmp/php", 0700);
+    exec('PATH=' . escapeshellarg("$tmp:" . getenv('PATH')) . ' bash ' . escapeshellarg("$tmp/repair.sh") . ' 2>&1', $out, $code);
+
+    return [$code, implode(' ', $out)];
+};
+$wrong = json_decode((string) file_get_contents("$tmp/older.json"), true);
+$wrong['keys'][$gone] = ['key' => bin2hex(random_bytes(32))];
+file_put_contents("$tmp/wrong.json", json_encode($wrong));
+$before = file_get_contents("$tmp/keys.json");
+[$code, $said] = $repair("$tmp/wrong.json", $gone);
+$ok($code !== 0 && str_contains($said, 'This is not the key') && file_get_contents("$tmp/keys.json") === $before, 'a wrong key under the right id is refused (' . $said . ')');
+[$code, $said] = $repair("$tmp/older.json", $gone);
+$ok($code === 0, 'the documented script puts the right one back (' . $said . ')');
+[$code, $said] = $repair("$tmp/older.json", $gone);
+$ok($code === 0 && str_contains($said, 'Nothing to do'), 'a second run has nothing to do (' . $said . ')');
+$unused = json_decode((string) file_get_contents("$tmp/older.json"), true);
+$spare = bin2hex(random_bytes(32));
+$unused['keys']['spare'] = ['key' => $spare];
+file_put_contents("$tmp/spare.json", json_encode($unused));
+[$code, $said] = $repair("$tmp/spare.json", 'spare');
+$ok($code !== 0 && str_contains($said, 'fingerprint'), 'an id no value uses needs its fingerprint');
+[$code] = $repair("$tmp/spare.json", 'spare', substr(hash('sha256', 'rivetit-settings-key-fingerprint|v1|' . $spare), 0, 16));
+$ok($code === 0, 'and is added when it matches');
 KeyStore::reset();
 $ok(\ITFlow\Platform\Nightly::checkSealedKeys($db) === [] && (int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = 'crypto.key_missing'") === 0, 'nothing is missing afterwards and the alert is cleared');
 VaultV3::forget();
 $ok(VaultV3::instanceDek($db) === $dek, 'the vault data key opens again');
+
+$keys = file_get_contents("$tmp/keys.json");
+file_put_contents("$tmp/keys.json", 'not a key file');
+KeyStore::reset();
+\ITFlow\Platform\Nightly::checkSealedKeys($db);
+$alerts = static fn (string $k): int => (int) $stored("SELECT COUNT(*) FROM recovery_alerts WHERE alert_key = '$k'");
+$ok($alerts('crypto.key_file') === 1 && $alerts('crypto.key_missing') === 0, 'an unreadable key file is reported as that, not as missing keys');
+file_put_contents("$tmp/keys.json", $keys);
+KeyStore::reset();
+require_once "$root/includes/security_crypto.php";
+$typed = 'v3:madeup:AAAA';
+$saved = secWrapIfPlain($typed);
+$ok($saved !== $typed && decryptSetting($saved) === $typed, 'typed text that only begins like a sealed value is encrypted like any other');
+$one('UPDATE settings SET config_lifecycle_okta_token = ? WHERE company_id = 1', $typed);
+$ok(\ITFlow\Platform\Nightly::checkSealedKeys($db) === [] && $alerts('crypto.key_file') === 0 && $alerts('crypto.key_missing') === 0, 'and such text already stored raises no alarm');
 
 exit($fails === 0 ? 0 : 1);

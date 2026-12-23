@@ -65,6 +65,16 @@ final class Nightly
     public static function checkSealedKeys(\mysqli $db): array
     {
         $missing = (new \ITFlow\Crypto\RewrapService($db))->missingKeys();
+        $state = \ITFlow\Crypto\KeyStore::load();
+        // A key file that cannot be read (or is not there) is not a removed key: nothing in it or in the database is to be repaired.
+        if ($state->source === 'file-error' || ($state->source !== 'file' && $missing !== [])) {
+            RecoveryAlerts::raise($db, 'crypto.key_file', 'The key file cannot be used',
+                ($state->error ?? 'The key file ' . (string) $state->path . ' is not there.') . ' The web server must be able to read it: owner root, group of the web server, mode 0640, '
+                . 'in a folder it can enter. Put the file or its permissions back; do not repair or retire keys for this.', 'crypto.key_missing', ['path' => (string) $state->path], '/admin/settings_security.php');
+
+            return $missing;
+        }
+        RecoveryAlerts::clear($db, 'crypto.key_file');
         if ($missing === []) {
             RecoveryAlerts::clear($db, 'crypto.key_missing');
 
