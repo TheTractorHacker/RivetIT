@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * Rewrap and retire: the rewrap moves every value sealed under the key file, and a key is retired only when nothing is left on it.
  * Scratch database only (tests/support/security_lib.php); the keys are a throwaway file of its own.
@@ -10,7 +11,6 @@ use ITFlow\Crypto\KeyStore;
 use ITFlow\Crypto\RewrapService;
 use ITFlow\Crypto\SettingsCrypto;
 use ITFlow\Crypto\VaultV3;
-use RivetCore\Crypto\VaultKeyWrap;
 
 $tmp = sys_get_temp_dir() . '/retire_vault_' . bin2hex(random_bytes(4));
 mkdir($tmp, 0700);
@@ -21,9 +21,12 @@ KeyStore::reset();
 KeyAdmin::generate("$tmp/keys.json", true);
 $first = (string) KeyStore::load()->ring->activeKid();
 
-$dek = VaultKeyWrap::generateDek();
 $one = static function (string $sql, string $value) use ($db) { $s = $db->prepare($sql); $s->bind_param('s', $value); $s->execute(); $s->close(); };
-$one('UPDATE settings SET config_vault_dek_wrap = ? WHERE company_id = 1', VaultV3::wrap()->wrapForInstance($dek, SettingsCrypto::vault()->envelope(), VaultV3::WRAP_CONTEXT));
+$one('UPDATE settings SET config_vault_canonical_key = ? WHERE company_id = 1', encryptSetting('0123456789abcdef', 'settings.vault_canonical_key'));
+$db->query('UPDATE settings SET config_vault_dek_wrap = NULL WHERE company_id = 1');
+$ok(VaultV3::prepare($db)['status'] === 'created', 'the vault data key is prepared the way an install does it');
+VaultV3::forget();
+$dek = VaultV3::instanceDek($db);
 $one('UPDATE settings SET config_lifecycle_okta_token = ? WHERE company_id = 1', encryptSetting('okta-value'));
 $db->query('INSERT IGNORE INTO endpoint_agent_build (id) VALUES (1)');
 $one('UPDATE endpoint_agent_build SET gh_token = ? WHERE id = 1', encryptSetting('build-value', 'agent_build.github_token'));
@@ -52,7 +55,8 @@ KeyStore::reset();
 foreach ($all as $what => $sql) { $ok(str_starts_with($stored($sql), "v3:$second:"), "the rewrap moved $what"); }
 $ok($uses() === 0, 'nothing is left on the old key (' . $uses() . ')');
 $ok($refused([], false) === '', 'then the old key is retired');
-$ok(VaultV3::instanceDek($db) === $dek, 'the vault data key still opens, and is the same one');
+VaultV3::forget();
+$ok($dek !== null && VaultV3::instanceDek($db) === $dek, 'the vault data key still opens, and is the same one');
 $ok(decryptSetting($stored($all['the Okta token'])) === 'okta-value' && decryptSetting($stored($all['the agent build token']), 'agent_build.github_token') === 'build-value', 'both tokens open');
 $ok(SettingsCrypto::vault()->envelope()->open($stored($all['the integration secret']), $ctx) === 'integration-value', 'the integration secret opens');
 
