@@ -450,7 +450,9 @@ final class RestoreDrill
             $cmd = 'openssl enc -d -aes-256-cbc -pbkdf2 ' . $iter . ' -in ' . escapeshellarg($in) . ' -out ' . escapeshellarg($out) . ' -pass file:' . escapeshellarg($pf) . ' 2>/dev/null';
             exec($cmd, $o, $rc);
             $try = $rc === 0 && is_file($out) ? (string) file_get_contents($out) : '';
-            if ($try !== '' && is_array(json_decode($try, true))) {
+            $data = json_decode($try, true);
+            // the fields every backup writes: a wrong passphrase can still "decrypt" (to garbage)
+            if (is_array($data) && !array_diff_key(array_flip(['schema_version', 'db_name', 'installation_id', 'backup_timestamp']), $data)) {
                 $plain = $try;
                 break;
             }
