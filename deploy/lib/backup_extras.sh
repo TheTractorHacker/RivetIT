@@ -202,6 +202,8 @@ backup_post_steps() {
         # let a refused dump through just because another problem happened too
         if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
     fi
+    # 7: only the files are missing. Any other verdict comes first, so update.sh never goes on past one of those because of this.
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" && "${rc}" -eq 0 ]]; then rc=7; fi
     backup_report_status 1
     return "${rc}"
 }

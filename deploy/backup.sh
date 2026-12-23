@@ -17,6 +17,16 @@ set -euo pipefail
 # argument parsing below for exactly what it needs. It is also called
 # directly by deploy/update.sh as the mandatory pre-update backup step.
 #
+# Exit codes (the systemd unit and cron treat any non-zero as a failed run):
+#   0  complete backup
+#   1  no usable backup was made
+#   3  archive made, the off-site copy failed
+#   4  archive made, no table snapshot
+#   5  archive made, but the restore tools would refuse its database dump
+#   6  archive made, the check of its database dump did not complete
+#   7  archive made, uploads/ is not in it (uploads/ is a link); deploy/update.sh goes on with a warning
+# When more than one applies: 5 or 6 first, then 3 or 4, then 7.
+#
 # Usage:
 #   backup.sh --app-dir=<path> --passphrase-file=<path> [options]
 #   backup.sh --help
