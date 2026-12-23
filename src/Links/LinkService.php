@@ -379,7 +379,7 @@ final class LinkService
     {
         try {
             (new AuditService($this->db))->log($event, $actor->userId > 0 ? $actor->userId : null, 'entity_link', $linkId, $action, $summary, $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             // auditing never breaks the action
         }
     }

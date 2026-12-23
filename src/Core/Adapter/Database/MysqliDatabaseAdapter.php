@@ -8,27 +8,11 @@ use RivetCore\Database\DatabaseException;
 use RivetCore\Database\DatabaseInterface;
 use RivetCore\Database\ExecutionResult;
 
-// This adapter loads on every page, also between an update's new code and its new packages: an older RivetCore has no such interface, and
-// naming it directly would be a fatal error there (the page that finishes the update could not open).
-if (interface_exists(\RivetCore\Database\TransactionAwareInterface::class)) {
-    interface CoreTransactionAware extends \RivetCore\Database\TransactionAwareInterface
-    {
-    }
-} else {
-    interface CoreTransactionAware
-    {
-    }
-}
-
 /**
  * RivetIT's DatabaseInterface implementation over the application's existing mysqli connection.
  * Reuses the connection from includes/db.php; never opens a second one. Keep behaviour identical to RivetMSP's adapter.
- *
- * TransactionAwareInterface: Core's audit writer and its RMM module hold separate adapters on one connection, and RivetIT also opens
- * transactions directly on mysqli. Without the true answer Core cannot tell that the database ended a transaction, and its own probe
- * (a nested transaction()) would commit the caller's work.
  */
-final class MysqliDatabaseAdapter implements DatabaseInterface, CoreTransactionAware
+final class MysqliDatabaseAdapter implements DatabaseInterface
 {
     /** @var \WeakMap<\mysqli,true>|null connections with a transaction opened by transaction(), shared by every adapter */
     private static ?\WeakMap $open = null;
@@ -37,6 +21,9 @@ final class MysqliDatabaseAdapter implements DatabaseInterface, CoreTransactionA
     {
     }
 
+    /**
+     * Whether a transaction is open on the connection, however it was opened (another adapter object, or directly on mysqli). null: cannot tell.
+     */
     public function inTransaction(): ?bool
     {
         if (isset(self::$open[$this->mysqli])) {

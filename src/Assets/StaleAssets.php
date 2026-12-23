@@ -65,7 +65,7 @@ final class StaleAssets
             $out['retired']++;
             try {
                 $audit->log('asset.auto_retire', null, 'asset', $c['asset_id'], 'retire', "Retired stale asset {$c['asset_name']} (not seen since {$c['last_seen']})", ['client_id' => $c['client_id'], 'stale_days' => $days]);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 // auditing never stops the run
             }
         }

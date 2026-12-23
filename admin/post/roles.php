@@ -42,7 +42,7 @@ function itflow_audit_role_change(string $event, int $role_id, string $role_name
         \ITFlow\Audit\AuditService::record($event, intval($session_user_id) ?: null, 'role', $role_id, $event === 'role.created' ? 'create' : 'update',
             "Role $role_name: " . count($changes) . ' permission change(s)' . ($admin_changed ? ($is_admin ? ', administrator access GRANTED' : ', administrator access REMOVED') : ''),
             ['role_id' => $role_id, 'role_name' => $role_name, 'admin_before' => $was_admin, 'admin_after' => $is_admin, 'changes' => $changes]);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         // auditing never breaks the action
     }
 }

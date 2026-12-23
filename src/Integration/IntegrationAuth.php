@@ -493,7 +493,7 @@ final class IntegrationAuth
         }
         try {
             \ITFlow\Audit\AuditService::record('integration_client.' . strtolower(preg_replace('/[^A-Za-z0-9]+/', '_', $action)), null, 'integration_client', $clientId > 0 ? $clientId : null, $action, $desc);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             // The logs row above is the record of last resort.
         }
     }

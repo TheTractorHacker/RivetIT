@@ -119,7 +119,7 @@ final class RunAdminActions
         try {
             (new \ITFlow\Audit\AuditService($db))->log('training.run_unlocked', $c->userId, 'training_run', $runId, 'update', $summary,
                 ['contact_id' => $res['contact_id'], 'course_id' => $res['course_id'], 'mode' => $mode, 'extra' => $extra, 'reason' => $reason]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training run_unlock audit: ' . get_class($e));
         }
         return [];

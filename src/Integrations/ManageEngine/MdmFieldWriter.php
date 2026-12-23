@@ -136,7 +136,7 @@ final class MdmFieldWriter
         try {
             \ITFlow\Audit\AuditService::record('integration.manageengine_mdm.asset_field_write', $actor > 0 ? $actor : null, 'asset', $aid, 'success', $desc,
                 ['field' => $c['field'], 'column' => $c['column'], 'mode' => $c['mode'], 'old' => $oldLog, 'new' => $newLog]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             // the per-field rows above already hold the record; an audit sink problem must not stop a sync
         }
     }

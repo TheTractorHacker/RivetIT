@@ -187,6 +187,12 @@ function rivetRmmScrCadence(array $s, ?\DateTimeImmutable $now = null): string
     return ($w === (string) ($s['cron'] ?? '') ? 'Cron ' . $w . ' (' . $zone . ')' : $w . ' (cron ' . (string) $s['cron'] . ')') . $start;
 }
 
+/** The cadence as HTML: a time zone name or a bracketed note never breaks inside a word on a narrow screen. @param array<string,mixed> $s */
+function rivetRmmScrCadenceHtml(array $s, ?\DateTimeImmutable $now = null): string
+{
+    return (string) preg_replace('~\([^()]*\)|\b[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)+~', '<span class="text-nowrap">$0</span>', rmmH(rivetRmmScrCadence($s, $now)));
+}
+
 /** @return array{0:?string,1:bool} [UTC SQL time of the next run, whether it was computed here ("about")] */
 function rivetRmmScrNextRun(array $s, ?int $now = null): array
 {
@@ -1241,6 +1247,9 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
     if ($vm['error'] !== '') {
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
+    foreach (rivetRmmArchivedUnknown($ctx['mysqli']) as $stopped) {
+        $o .= '<div class="alert alert-danger small" role="alert">' . rmmH($stopped) . '</div>';
+    }
     if ($vm['hidden'] > 0) {
         $o .= '<p class="small text-muted">' . (int) $vm['hidden'] . ($vm['hidden'] === 1 ? ' schedule that reaches other departments is not shown to you.' : ' schedules that reach other departments are not shown to you.') . '</p>';
     }
@@ -1252,13 +1261,14 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
     foreach ($vm['items'] as $s) {
         $id = (int) $s['schedule_id'];
         $last = '<span class="text-muted">never</span>';
+        $nothing = '';
         if (!empty($s['last_run_at'])) {
             $lr = $s['last_run'] ?? null;
             $last = rivetRmmUiTime((string) $s['last_run_at']) . ($lr ? '<div class="small text-muted">' . (int) $lr['jobs_created'] . ' job' . ((int) $lr['jobs_created'] === 1 ? '' : 's')
                 . (($lr['skipped_overlap'] + $lr['skipped_gate'] + $lr['skipped_other']) > 0 ? ', ' . (int) ($lr['skipped_overlap'] + $lr['skipped_gate'] + $lr['skipped_other']) . ' skipped' : '') . '</div>' : '');
             if ($lr && rivetRmmScrNothingRan($lr)) {
-                $why = rivetRmmScrNothingRanWhy($lr, $s['last_result'] ?? null);
-                $last .= '<div class="small text-warning-emphasis">Nothing ran.' . ($why !== '' ? ' ' . rmmH($why) : '') . '</div>';
+                $last .= '<div class="small text-warning-emphasis text-nowrap">Nothing ran</div>';
+                $nothing = rivetRmmScrNothingRanWhy($lr, $s['last_result'] ?? null);
             }
         }
         $newer = $s['script_current'] > (int) $s['script_version'] ? '<div class="small text-warning-emphasis"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>version ' . (int) $s['script_current'] . ' exists</div>' : '';
@@ -1271,9 +1281,9 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
             $acts .= rivetRmmAutoActionForm(RIVET_RMM_SCR_HANDLER, 'delete_schedule', ['schedule_id' => $id], $csrf, $self, 'Delete', 'btn btn-sm btn-outline-danger',
                 'Delete the schedule "' . $s['name'] . '" and its run history? Jobs already queued are not cancelled.');
         }
-        $rows .= '<tr><td class="ps-3"><a href="' . $self . '?schedule_id=' . $id . '">' . rmmH($s['name']) . '</a></td>'
+        $rows .= '<tr><td class="ps-3"><a href="' . $self . '?schedule_id=' . $id . '">' . rmmH($s['name']) . '</a>' . ($nothing !== '' ? '<div class="small text-muted" style="min-width:11rem">Last run: ' . rmmH($nothing) . '</div>' : '') . '</td>'
             . '<td><a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '">' . rmmH($s['script_name'] !== '' ? $s['script_name'] : 'script #' . $s['script_id']) . '</a> v' . (int) $s['script_version'] . $newer . ($s['script_retired'] ? '<div>' . rivetRmmUiPill('off', 'Script retired') . '</div>' : '') . '</td>'
-            . '<td>' . rmmH($s['target_label']) . rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self, true) . '</td><td>' . rmmH(rivetRmmScrCadence($s)) . '</td><td>' . rivetRmmScrNextRunCell($s) . '</td>'
+            . '<td>' . rmmH($s['target_label']) . rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self, true) . '</td><td>' . rivetRmmScrCadenceHtml($s) . '</td><td>' . rivetRmmScrNextRunCell($s) . '</td>'
             . '<td>' . rivetRmmScrSchedulePill($s) . (!$s['approved'] && $s['approval_id'] ? '<div class="small"><a href="/agent/rmm_approvals.php?state=pending_approval#approval-' . (int) $s['approval_id'] . '">See the approval request</a></div>' : '') . '</td>'
             . '<td>' . $last . '</td><td class="text-end pe-3 rmm-table-actions">' . $acts . '</td></tr>';
     }
@@ -1784,10 +1794,9 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
             . ($s['target']['type'] === 'device' ? ', or on the Jobs tab of the device' : '') . '. Each computer reports when it has run it.</div>';
     }
     $o .= rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self . '?schedule_id=' . $id);
-    $o .= rivetRmmScrLastResultNote($vm['last_result'] ?? null);
-    if ($perm['admin'] && $s['approved'] && empty($vm['script']['retired'])) {
-        $o .= rivetRmmScrNoRunNowNote($vm['run_now'] ?? null);
-    }
+    $noRunNow = $perm['admin'] && $s['approved'] && empty($vm['script']['retired']) ? rivetRmmScrNoRunNowNote($vm['run_now'] ?? null) : '';
+    // when "Run now" cannot reach anybody, its note says it; a second box above it would repeat the same sentence
+    $o .= $noRunNow !== '' && (string) ($vm['last_result']['text'] ?? '') !== '' ? $noRunNow : rivetRmmScrLastResultNote($vm['last_result'] ?? null) . $noRunNow;
     $n = $vm['start_notice'] ?? null;
     if (is_array($n) && (string) ($n['text'] ?? '') !== '') {
         $o .= '<div class="alert alert-info small" role="status" id="sch-start-notice"><i class="fas fa-info-circle me-1" aria-hidden="true"></i><strong>' . rivetRmmAutoUtc((string) ($n['at'] ?? '')) . '</strong> ' . rmmH((string) $n['text']) . '</div>';
@@ -1809,7 +1818,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
         ['Script', '<a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '">' . rmmH($s['script_name']) . '</a>, pinned to version ' . (int) $s['script_version'] . ' (SHA-256 ' . rmmH(substr((string) $s['body_sha256'], 0, 16)) . ')'
             . ($cur > (int) $s['script_version'] ? '<div class="small text-warning-emphasis"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>A newer version (' . $cur . ') exists. This schedule keeps running version ' . (int) $s['script_version'] . '.</div>'
                 . ($perm['admin'] && empty($vm['script']['retired']) ? '<div class="mt-1">' . rivetRmmScrNewestVersionForm($s, $vm['script'], $cur, $csrf) . '</div>' : '') : '')],
-        ['Runs on', rmmH(rivetRmmAutoScopeLabel((string) $s['target']['type'], (int) $s['target']['id'], $vm['scope']))], ['Cadence', rmmH(rivetRmmScrCadence($s))],
+        ['Runs on', rmmH(rivetRmmAutoScopeLabel((string) $s['target']['type'], (int) $s['target']['id'], $vm['scope']))], ['Cadence', rivetRmmScrCadenceHtml($s)],
         ['Next run', rivetRmmScrNextRunCell($s)], ['Last run', rivetRmmUiTime($s['last_run_at'])],
         ['Spread over', rmmH(rivetRmmScrSecondsWords(max(0, (int) $s['jitter_s'])) . ((int) $s['jitter_s'] === 0 ? ' (all at once)' : ''))],
         ['If still running', $s['overlap'] === 'skip' ? 'Skip that device this time' : 'Queue behind the unfinished run'],
@@ -1820,7 +1829,8 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     $rr = '';
     $why = $vm['runs'] !== [] && isset($vm['runs'][0][RIVET_SCHED_CORE_FIELDS['trigger']]);   // only a Core that tells why has the column
     foreach ($vm['runs'] as $r) {
-        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . (($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? '') === 'held' ? '<div class="small text-muted text-wrap" style="min-width:18rem">' . rmmH((string) ($r['note'] ?? '')) . '</div>' : '') . '</td>' : '') . '<td>' . (rivetRmmScrNothingRan($r) ? rivetRmmUiPill('warn', 'Nothing ran') . (($w = rivetRmmScrNothingRanWhy($r, $vm['last_result'] ?? null)) !== '' ? '<div class="small text-muted text-wrap" style="min-width:14rem">' . rmmH($w) . '</div>' : '') : rivetRmmScrJobPill((string) $r['state'])) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
+        $nothingWhy = rivetRmmScrNothingRan($r) ? rivetRmmScrNothingRanWhy($r, $vm['last_result'] ?? null) : '';
+        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . ($nothingWhy !== '' ? '<div class="small text-muted text-wrap" style="min-width:11rem;max-width:16rem">' . rmmH($nothingWhy) . '</div>' : '') . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . (($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? '') === 'held' ? '<div class="small text-muted text-wrap" style="min-width:18rem">' . rmmH((string) ($r['note'] ?? '')) . '</div>' : '') . '</td>' : '') . '<td>' . (rivetRmmScrNothingRan($r) ? rivetRmmUiPill('warn', 'Nothing ran') : rivetRmmScrJobPill((string) $r['state'])) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
     }
     $o .= rivetRmmUiCard('Last runs', 'history', $vm['runs'] === [] ? '<div class="p-3 text-muted small">It has not run yet.</div>' : '<p class="small text-muted px-3 pt-2 mb-0">A run stays Running while some devices are held back (by a maintenance window, or by the spread time). They start when the hold ends, until the offline window closes.</p><div class="table-responsive"><table class="table table-sm mb-0"><caption class="visually-hidden">The last runs of this schedule</caption>'
         . rivetRmmUiThead(array_merge(['Due at'], $why ? ['Why'] : [], ['State', 'Jobs queued', 'Skipped: still running', 'Skipped: maintenance window', 'Skipped: other', 'Finished'])) . '<tbody>' . $rr . '</tbody></table></div>', '', '', true);

@@ -66,7 +66,7 @@ final class AwardActions
             (new AuditService($c->db))->log('training.award_manual', $c->userId, 'training_achievement_award', (int) $award['id'], 'create',
                 'Awarded "' . $award['achievement']['name'] . '" to contact #' . $contactId,
                 ['achievement_id' => $achievementId, 'contact_id' => $contactId]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . get_class($e));
         }
         return ['award' => $award];
@@ -80,7 +80,7 @@ final class AwardActions
         }
         try {
             logAction('Training', $action, $description, 0, $entityId);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: logAction failed: ' . get_class($e));
         }
     }

@@ -277,7 +277,7 @@ final class OktaConnector implements GroupConnector
     {
         try {
             ($this->audit)($event, $action, $summary, $meta);
-        } catch (\Throwable) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable) {
             // an audit failure must not turn a completed change into a retried one
         }
     }

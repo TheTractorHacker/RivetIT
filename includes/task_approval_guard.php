@@ -132,7 +132,7 @@ if (!function_exists('approvalsWithdrawForClosedTickets')) {
             }
 
             return $n;
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             return 0;
         }
     }

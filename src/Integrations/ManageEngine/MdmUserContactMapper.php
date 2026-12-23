@@ -264,7 +264,7 @@ final class MdmUserContactMapper
         try {
             \ITFlow\Audit\AuditService::record('integration.manageengine_mdm.asset_contact_assign', $byUserId > 0 ? $byUserId : null, 'asset', $aid, 'success', $desc,
                 ['contact_id' => $cid, 'previous_contact_id' => $e['current_contact_id']]);
-        } catch (\Throwable $ex) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $ex) {
             // the asset history row above is the record
         }
 

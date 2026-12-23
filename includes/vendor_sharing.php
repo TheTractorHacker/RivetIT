@@ -174,7 +174,7 @@ function vendorSetShared($mysqli, int $vendor_id, bool $shared, ?int $actor_user
     }
     try {
         \ITFlow\Audit\AuditService::record('vendor.share', $actor_user_id, 'vendor', $vendor_id, 'edit', $summary, ['vendor_shared_old' => $old, 'vendor_shared_new' => $new]);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         // auditing never breaks the action
     }
     return true;

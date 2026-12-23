@@ -584,13 +584,13 @@ final class FleetLinks
     {
         try {
             (new AuditService($this->c->db))->log($event, $this->c->userId, $entityType, $entityId, $action, $summary, $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training kiosk audit: ' . get_class($e));
         }
         if (function_exists('logAction')) {
             try {
                 logAction('Training', 'Device', $summary, 0, $entityType === 'training_kiosk' ? $entityId : 0);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training kiosk logAction: ' . get_class($e));
             }
         }

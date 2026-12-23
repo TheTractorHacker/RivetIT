@@ -358,6 +358,26 @@ function rivetRmmHousekeeping($mysqli): array
     return rivetRmmModule($mysqli)->housekeeping()->run();
 }
 
+/**
+ * RivetCore stops a scheduler for everybody while it cannot tell which departments are archived (the housekeeping counters `*_archived_unknown`), and
+ * keeps that state in rows 2 to 4 of rmm_scheduler_watch until a pass works again. @return list<string> what is stopped now, as sentences
+ */
+function rivetRmmArchivedUnknown(\mysqli $mysqli): array
+{
+    $what = [2 => 'Script schedules are', 3 => 'Automatic updates are', 4 => 'Software deployment is'];
+    try {
+        $res = mysqli_query($mysqli, 'SELECT id, last_pass_at FROM rmm_scheduler_watch WHERE id IN (2, 3, 4) ORDER BY id');
+        $out = [];
+        while ($res && ($row = mysqli_fetch_assoc($res))) {
+            $out[] = $what[(int) $row['id']] . ' stopped for all departments since ' . $row['last_pass_at'] . ' UTC: it cannot be determined which departments are archived. The server error log names the cause.';
+        }
+
+        return $out;
+    } catch (\Throwable) {
+        return [];   // the table is not there yet (database not updated)
+    }
+}
+
 /** IT-RMM-4 interim guard (see ScriptLibraryPolicy::blocksRestrictedWrite()): true when this request would create a fleet-wide library script as a client-restricted user. @param list<string|int> $segments */
 function rivetRmmScriptCreateBlocked(\mysqli $mysqli, int $userId, string $method, array $segments): bool
 {

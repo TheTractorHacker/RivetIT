@@ -135,7 +135,7 @@ if (!$tr_verify_failed && $tr_record['new_break']) {
             'head' => $tr_result['head'],
             'deep' => $tr_deep,
         ]);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         logApp('Training', 'error', 'Could not write the ledger-break audit event: ' . $e->getMessage());
     }
 }

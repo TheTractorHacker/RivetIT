@@ -46,6 +46,12 @@ function rivetRmmAutoInstDeviceView(array $ctx, int $deviceId): ?array
         'names' => rivetRmmSwUserNames($ctx['mysqli'], array_map(static fn (array $a): int => (int) ($a['selected_by'] ?? 0), (array) ($r['data']['apps'] ?? [])))];
 }
 
+/** Core's reason on an app's row, with RivetIT's word for a client. */
+function rivetRmmAutoInstReason(string $reason): string
+{
+    return str_replace('the client is archived', 'the department is archived', $reason);
+}
+
 /** status => pill. */
 function rivetRmmAutoInstStatusPill(string $status): string
 {
@@ -111,7 +117,7 @@ function rivetRmmAutoInstDeviceHtml(array $vm, array $dv): string
     foreach ($dv['apps'] as $a) {
         $by = $a['selected_by'] !== null ? rmmH((string) ($dv['names'][(int) $a['selected_by']] ?? ('user #' . (int) $a['selected_by']))) : '<span class="text-muted">the scheduler</span>';
         $rows .= '<tr><td class="ps-3 fw-semibold rmm-wrap">' . rmmH((string) $a['name']) . ($a['required'] ? ' <span class="small text-muted">(required)</span>' : '') . '</td>'
-            . '<td>' . rivetRmmAutoInstStatusPill((string) $a['status']) . '</td><td class="small rmm-wrap">' . rmmH((string) $a['reason']) . '</td>'
+            . '<td>' . rivetRmmAutoInstStatusPill((string) $a['status']) . '</td><td class="small rmm-wrap">' . rmmH(rivetRmmAutoInstReason((string) $a['reason'])) . '</td>'
             . '<td>' . ((string) $a['source'] === 'chosen' ? 'Ticked on the installer' : 'Policy') . '</td><td class="small">' . $by . '</td><td>' . (int) $a['install_order'] . '</td>'
             . '<td class="small">' . (int) $a['attempts'] . '</td></tr>';
     }

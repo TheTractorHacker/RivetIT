@@ -150,6 +150,7 @@ function rivetRmmRemReasonText(?string $reason): string
         'late_result' => "This is the device's real result for a job that had already been closed by expiry or as a guess. It replaces the guess.",
         'start_not_confirmed' => 'The device did not get a confirmation of its start report within 90 seconds, so it refused to launch the job.',
         'cancelled_by_user' => 'It was cancelled.',
+        'client_archived' => 'Cancelled: the department is archived.',
         '' => '',
         default => (string) $reason,
     };
