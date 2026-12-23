@@ -113,7 +113,8 @@ case "${mode}" in
             sudo cp "${work}/ini/zz-schema.ini" "$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')/zz-schema.ini"
             # RivetIT's update.sh runs only from its own trusted folder
             tooling=/usr/local/lib/schema-old-deploy
-            ! git -C "${repo}" show "${old}:deploy/update.sh" | grep -q RIVETIT_TRUSTED_DIR || tooling=/usr/local/lib/rivetit
+            # no grep -q: it closes the pipe early, git then fails under pipefail and the answer comes out wrong
+            ! git -C "${repo}" show "${old}:deploy/update.sh" | grep RIVETIT_TRUSTED_DIR >/dev/null || tooling=/usr/local/lib/rivetit
             sudo rm -rf "${tooling}/deploy"; sudo mkdir -p "${tooling}"
             git -C "${repo}" archive "${old}" deploy | sudo tar -x -C "${tooling}" --no-same-owner
             sudo chmod -R go-w "${tooling}"   # git archive writes group-writable modes; the updater refuses those
