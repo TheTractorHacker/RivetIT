@@ -32,6 +32,13 @@ continues unchanged.
 - **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
+### Before you update
+- **Update the server first, then the agents.** Run **Update Database**; the Security tables change. On a server set up by the installer, check first that the database user may create views (CREATE VIEW).
+- **Wazuh 5.0.0 or newer is required.** An older manager is shown as down.
+- **Existing Wazuh links and their findings are hidden until a sync** (Administration > Security connections > Sync now, or the scheduled one). Computers with the same name in two departments are not matched by name: link those by hand with the agent id from Wazuh.
+- **ClamAV findings recorded before this update read "unverified"** until an updated agent scans again, and quarantine needs the updated agent.
+- **Security configuration profiles are per department for now:** one profile does not cover the whole company.
+
 ### Fixed
 - When an update refuses the app's `.git` folder, RivetIT no longer suggests owner or permission changes; docs/DEPLOYMENT.md says what to do.
 - The root-owned restore tools can now follow the app by themselves (one command once per server, automatic for new installs), so updating in the browser no longer leaves a "restore tool is older than the app" warning. The tools come from GitHub, never from the web folder; see deploy/README.md for what that means for security.
@@ -59,12 +66,16 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Wazuh: hidden and waiting links show the agent the manager lists now next to the stored name, and can be linked by hand. After a rebuild, computers with the same name in two departments need that.
+- Security configuration profiles are per department for now: one profile does not cover the whole company. Wazuh needs version 5.0.0 or newer. Hidden findings are not listed under Threat detections.
+- Security: findings show whether a ClamAV detection is confirmed and why quarantine is not offered; publishing a configuration is bound to the draft you reviewed, and the button says when it also approves.
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
+- Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.
 - Adding a task on a ticket comes back to the task list; the By department report counts only departments; icon-only row buttons have a name for screen readers.
 - Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
 - Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
 - E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
-- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
 - Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.
@@ -124,11 +135,8 @@ continues unchanged.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.
 - My dashboard on a phone starts with what needs you now (my overdue and due today, unassigned, new alerts, SLAs about to break); long lists show five with Show all, and empty panels take one line.
 - For a technician limited to some departments, a license of another department on an asset is no longer a link that ends in "not found", and tickets without a department have no empty department link.
-- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
-- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 - Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
 - The Tickets list shows the SLA badge and the Merged label again.
-- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
 - Ticket page: one attachment query instead of one per reply, and much less HTML on a long ticket.

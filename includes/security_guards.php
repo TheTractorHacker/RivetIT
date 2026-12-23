@@ -36,7 +36,7 @@ function rivetSecDetections(\mysqli $mysqli, array $clientIds, array $kinds, arr
     $last = PHP_INT_MAX;
     while (true) {
         $r = mysqli_query($mysqli, "SELECT id, client_id, device_id, provider, severity, kind, title, ref_url, status, first_seen, last_seen FROM security_finding
-            WHERE client_id IN ($ids) AND kind IN (" . $quote($kinds) . ') AND status IN (' . $quote($statuses) . ") AND id < $last ORDER BY id DESC LIMIT " . max(1, $page));
+            WHERE client_id IN ($ids) AND kind IN (" . $quote($kinds) . ') AND status IN (' . $quote($statuses) . ") AND suspended_at IS NULL AND id < $last ORDER BY id DESC LIMIT " . max(1, $page));   // hidden findings (Core 0075) are not listed
         if (!$r) {
             $out['capped'] = true;   // an incomplete read is never shown as a complete list
 

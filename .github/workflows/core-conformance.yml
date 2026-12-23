@@ -80,7 +80,7 @@ jobs:
         run: |
           REF="$CORE_REF_INPUT"
           if [ -z "$REF" ]; then
-            REF="$(php -r '$l = json_decode(file_get_contents("composer.lock"), true); foreach ($l["packages"] as $p) { if ($p["name"] === "rivet/rivet-core") { echo $p["version"]; } }')"
+            REF="$(php -r '$l = json_decode(file_get_contents("composer.lock"), true); foreach ($l["packages"] as $p) { if ($p["name"] === "rivet/rivet-core") { echo str_starts_with($p["version"], "dev-") ? $p["source"]["reference"] : $p["version"]; } }')"
           fi
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "rivet-core under test: $REF"

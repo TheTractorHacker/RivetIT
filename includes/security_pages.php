@@ -138,7 +138,8 @@ function rivetSecCfgCounts(array $ctx, int $clientId): array
 /** A Configuration page header: the tab bar with counts and the title. */
 function rivetSecCfgHead(array $ctx, int $clientId, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
-    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml);
+    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml)
+        . '<p class="small text-muted mb-3">Profiles are per department for now.</p>';
 }
 
 /** The page title with its first sentence; anything longer opens on request, so the content starts near the top. */
@@ -311,7 +312,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     $context = rivetSecFindingContext($ctx['mysqli'], $rows, $devices, array_keys($clients), lookupUserPermission('module_support') >= 1, lookupUserPermission('module_client') >= 1);
     $cols = [
         'severity' => ['label' => 'Severity', 'sort' => static fn (array $x): int => $rank[(string) $x['severity']] ?? 9, 'cell' => static fn (array $x): string => rivetSecSevPill((string) $x['severity'])],
-        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
+        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecMarkPill(rivetSecClamavFacts($x)['mark']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
         'device' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $x): string => rivetSecDeviceLink($devices, (int) ($x['device_id'] ?? 0))],
     ] + rivetSecDeptCol($clients) + [
         'provider' => ['label' => 'Tool', 'sort' => 'provider', 'cell' => static fn (array $x): string => rmmH(rivetSecProvLabel((string) $x['provider']))],
@@ -319,7 +320,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
         'last_seen' => ['label' => 'Last seen', 'sort' => 'last_seen', 'cell' => static fn (array $x): string => rmmxWhen($x['last_seen'] ?? null)],
     ];
     if ($manage) {
-        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, $caps, $context, &$confirmUsed): string {
+        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, &$confirmUsed): string {
             $status = (string) $x['status'];
             $btn = static fn (string $to, string $label, string $cls): string => rivetRmmAutoActionForm('security', 'set_finding_status', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id'], 'status' => $to], $ctx['csrf'], $return, $label, 'btn btn-sm ' . $cls);
             $acts = [];
@@ -333,7 +334,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
                 $acts[] = $btn('open', 'Reopen', 'btn-outline-secondary');
             }
             $dev = (int) ($x['device_id'] ?? 0);
-            if (rivetSecCanQuarantine($x, $caps[$dev] ?? [], rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? ''))) {
+            if (($status === 'open' || $status === 'acknowledged') && ($x['kind'] ?? '') !== RIVET_SEC_RESULT_LOST && rivetSecClamavFacts($x)['block'] === null) {
                 $acts[] = rivetRmmAutoActionForm('security', 'finding_quarantine', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id']], $ctx['csrf'], $return, 'Quarantine', 'btn btn-sm btn-outline-danger', 'Move the file this finding names into quarantine on the computer? You can restore it later.');
                 $confirmUsed = true;
             }
@@ -341,6 +342,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             return rivetSecActionMenu($acts);
         }];
     }
+    $o .= rivetSecUnprovenNote($rows);
     $html = rivetSecList([
         'base' => $page, 'keep' => ['client_id' => $vm['client_id']], 'rows' => $rows, 'cols' => $cols, 'sort' => ['severity', 'ASC'], 'per' => 15, 'search_hint' => 'Search findings, computers, departments',
         'search' => static fn (array $x): string => rivetSecSearchText($x, $clients, ['title', 'kind', '_host', 'external_id']),
@@ -351,7 +353,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             'computer' => ['label' => 'Computer', 'get' => '_host', 'label_of' => static fn (string $v): string => $v],
         ],
         'extra_chips' => rivetSecDeptChips($clients, $vm['client_id']),
-        'detail' => static function (array $x) use ($devices, $context, $caps): string {
+        'detail' => static function (array $x) use ($devices, $context): string {
             $dev = (int) ($x['device_id'] ?? 0);
             $asset = $dev > 0 ? (int) ($devices[$dev]['asset_id'] ?? 0) : 0;
             $owner = $context['owners'][$asset] ?? '';
@@ -359,8 +361,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             foreach ($context['tickets'][$asset . ':' . (int) $x['client_id']] ?? [] as $t) {
                 $tickets .= '<div><a href="/agent/ticket.php?ticket_id=' . (int) $t['ticket_id'] . '">' . rmmH($t['ticket_prefix'] . $t['ticket_number']) . '</a> ' . rmmH((string) $t['ticket_subject']) . '</div>';
             }
-            $verified = ($x['provider'] ?? '') !== 'clamav' || rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? '');
-            $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), rivetSecCanQuarantine($x, $caps[$dev] ?? [], $verified), $verified);
+            $facts = rivetSecClamavFacts($x);
+            $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), $facts['block']);
             $make = '';
             if (lookupUserPermission('module_support') >= 2) {
                 // The title and computer name come from the computer: the form's details are HTML, so they go in as escaped text.
@@ -379,6 +381,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
                 'Used by' => rmmH($owner),
                 'First seen' => !empty($x['first_seen']) ? rmmxWhen($x['first_seen']) : '',
                 'Last seen' => !empty($x['last_seen']) ? rmmxWhen($x['last_seen']) : '',
+                'How sure' => rmmH(rivetSecMarkWords($facts['mark'])),
+                'Quarantine' => rmmH($facts['outcome']),
                 'What to do next' => rmmH($next),
                 'Open tickets for this computer' => $tickets,
                 'In the tool' => $ref !== '' ? $ref . ' Open' : '',
@@ -607,6 +611,10 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
         'version' => ['label' => 'Version', 'sort' => 'version', 'cell' => static fn (array $a): string => '<span class="small">' . rmmH((string) ($a['version'] ?? '')) . '</span>'],
         'computer' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) > 0 ? rivetSecDeviceLink($devices, (int) $a['device_id']) : rivetRmmUiPill('off', 'Not linked')],
     ] + rivetSecDeptCol($clients);
+    if (!empty($GLOBALS['session_is_admin'])) {
+        $cols['unlink'] = ['label' => '', 'class' => 'text-end', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) < 1 ? '' : rivetRmmAutoActionForm('security', 'wazuh_unlink',
+            ['device_id' => (int) $a['device_id'], 'client_id' => (int) ($a['client_id'] ?? 0)], $ctx['csrf'], $return, 'Unlink', 'btn btn-sm btn-outline-secondary', 'Unlink this agent from the computer? You can link the pair again under Administration.')];
+    }
     if ($managerEdit && $groupNames !== []) {
         $cols['actions'] = ['label' => '', 'cell' => static function (array $a) use ($ctx, $return, $groupNames): string {
             $did = (int) ($a['device_id'] ?? 0);
@@ -660,7 +668,7 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
             . '<div class="form-text">Changing groups changes the Wazuh manager, so it is limited to administrators.</div>';
     }
 
-    return $o . '</div></div>';
+    return $o . '</div></div>' . (!empty($GLOBALS['session_is_admin']) ? rivetRmmAutoConfirmModal() : '');
 }
 
 // ---------------------------------------------------------------- Scan history
@@ -683,10 +691,14 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         // Core's summary is only the state word unless files were counted: show the reason for a failure, and nothing where there is nothing to add
         $summary = (string) ($x['summary'] ?? '');
         $x['summary'] = ($why[(string) ($x['id'] ?? '')] ?? '') !== '' ? $why[(string) $x['id']] : (($x['scanned_files'] ?? null) !== null ? $summary : '');
+        if (($x['result'] ?? '') === 'apply_failed') {   // the computer answered, but what it found was lost: never shown as a success
+            $x['state'] = 'apply_failed';
+            $x['summary'] = 'Result could not be saved - scan again';
+        }
 
         return $x;
     }, $f['items']);
-    $pill = static fn (string $st): string => match ($st) { 'succeeded' => rivetRmmUiPill('ok', 'Succeeded'), 'failed', 'timed_out', 'refused' => rivetRmmUiPill('crit', ucfirst(str_replace('_', ' ', $st))), '' => rivetRmmUiPill('off', 'Unknown'), default => rivetRmmUiPill('warn', ucfirst(str_replace('_', ' ', $st))) };
+    $pill = static fn (string $st): string => match ($st) { 'succeeded' => rivetRmmUiPill('ok', 'Succeeded'), 'apply_failed' => rivetRmmUiPill('crit', 'Result not saved'), 'failed', 'timed_out', 'refused' => rivetRmmUiPill('crit', ucfirst(str_replace('_', ' ', $st))), '' => rivetRmmUiPill('off', 'Unknown'), default => rivetRmmUiPill('warn', ucfirst(str_replace('_', ' ', $st))) };
     $cols = [
         'requested' => ['label' => 'Requested', 'sort' => 'requested_at', 'cell' => static fn (array $x): string => rmmxWhen($x['requested_at'] ?? null)],
         'device' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $x): string => rivetSecDeviceLink($names, (int) $x['device_id'])],
@@ -868,9 +880,12 @@ function rivetSecCfgEditorPage(array $ctx, array $clients, int $clientId, int $p
         . '<form method="post" action="/agent/post/config_mgmt.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return) . '<input type="hidden" name="client_id" value="' . $clientId . '"><input type="hidden" name="profile_id" value="' . $profileId . '">'
         . '<label class="form-label" for="cfg_body">Settings</label><textarea class="form-control font-monospace" id="cfg_body" name="body" rows="16"' . ($edit ? '' : ' readonly') . ' spellcheck="false">' . rmmH((string) $p['body']) . '</textarea>' . $hint;
     if ($edit) {
-        $left .= '<div class="mt-3 d-flex flex-wrap" style="gap:8px"><button class="btn btn-primary" name="action" value="config_profile_save"><i class="fas fa-save me-1" aria-hidden="true"></i>Save draft</button>'
+        // Publishing is bound to the draft shown here: Core refuses (409) when somebody changed it in the meantime. The button says whether publishing also approves it.
+        $out = rivetSecApi($ctx, 'GET', ['security_config', 'profiles', $profileId, 'publish_outcome'], ['client_id' => (string) $clientId]);
+        $publish = $out['ok'] && ($out['data']['outcome'] ?? '') === 'approved' ? 'Approve and publish' : 'Publish';
+        $left .= '<input type="hidden" name="content_hash" value="' . rmmH((string) ($p['content_hash'] ?? '')) . '"><div class="mt-3 d-flex flex-wrap" style="gap:8px"><button class="btn btn-primary" name="action" value="config_profile_save"><i class="fas fa-save me-1" aria-hidden="true"></i>Save draft</button>'
             . '<button class="btn btn-outline-secondary" name="action" value="config_profile_validate">Validate</button>'
-            . '<button class="btn btn-outline-success" name="action" value="config_profile_publish" title="Make a numbered revision from the saved draft">Publish revision</button></div>'
+            . '<button class="btn btn-outline-success" name="action" value="config_profile_publish" title="Make a numbered revision from the saved draft shown here">' . $publish . '</button></div>'
             . '<div class="form-text">Validate and Publish use the saved draft: save first.</div>';
     }
     $left .= '</form></div></div>';

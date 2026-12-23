@@ -1,5 +1,8 @@
 <?php
 
+use RivetCore\Security\ClamAv\FindingDetailStore;
+use RivetCore\Security\ClamAv\FindingOutcome;
+
 /**
  * What the Security pages can honestly say about their own data: whether the scheduled work can run at all (and which switch stops it), what state the
  * company-wide Wazuh connection is in, and how many computers cannot report ClamAV yet. Every read is guarded: a database without the tables says nothing.
@@ -342,47 +345,67 @@ function rivetSecSeverityWords(string $severity): string
 const RIVET_SEC_DETECTION_KINDS = ['threat', 'malware', 'virus', 'detection', 'intrusion'];
 
 /**
- * Whether Quarantine can work for a finding, as the server will judge it: a ClamAV finding still open, whose stored path Core can prove, on a computer whose
- * agent announced quarantine. The same answer decides the button and the advice.
+ * What RivetCore says about one ClamAV finding, asked here once per request: whether its file can be quarantined (`block` null = yes, else Core's
+ * reason code), how far the detection is proven (`mark`) and what became of the last attempt (`outcome`, a sentence or ''). Nothing of this is
+ * judged by the edition. A finding that cannot be read is blocked and unverified, never better.
  *
- * @param array<string,mixed> $x a finding row
- * @param array{quarantine?:bool} $caps of its computer
+ * @param array<string,mixed> $x a finding row (id, client_id, device_id, provider)
+ * @return array{block:?string,mark:string,outcome:string}
  */
-function rivetSecCanQuarantine(array $x, array $caps, bool $verified): bool
+function rivetSecClamavFacts(array $x): array
 {
-    return ($x['provider'] ?? '') === 'clamav' && (int) ($x['device_id'] ?? 0) > 0 && in_array((string) ($x['status'] ?? ''), ['open', 'acknowledged'], true) && $verified && !empty($caps['quarantine']);
-}
-
-/** True when Core can prove the file path of a ClamAV finding (its id is the hash of computer, path and threat). */
-function rivetSecPathProven(int $deviceId, string $title, string $externalId): bool
-{
-    if ($deviceId <= 0 || !str_starts_with($externalId, 'ca:')) {
-        return false;
+    static $known = [];
+    if (($x['provider'] ?? '') !== 'clamav') {
+        return ['block' => FindingOutcome::BLOCK_NOT_CLAMAV, 'mark' => '', 'outcome' => ''];
     }
-    for ($i = strpos($title, ' in '); $i !== false; $i = strpos($title, ' in ', $i + 1)) {
-        if (hash_equals($externalId, 'ca:' . sha1($deviceId . '|' . substr($title, $i + 4) . '|' . substr($title, 0, $i)))) {
-            return true;
+    $id = (int) ($x['id'] ?? 0);
+    if (isset($known[$id])) {
+        return $known[$id];
+    }
+    $out = ['block' => 'unknown', 'mark' => FindingOutcome::MARK_UNVERIFIED, 'outcome' => ''];
+    try {
+        $m = rivetRmmModule();
+        $client = (int) ($x['client_id'] ?? 0);
+        $f = $m->securityFindings()->get((int) ($GLOBALS['session_user_id'] ?? 0), $client, $id);
+        if ($f !== null) {
+            $clamav = $m->clamAv();
+            $device = (int) ($x['device_id'] ?? 0) > 0 ? $m->devices()->find((int) $x['device_id']) : null;
+            $detail = (new FindingDetailStore($m->sql()))->read($client, $id);
+            $out = [
+                'block' => $device === null ? FindingOutcome::BLOCK_NOT_CLAMAV : $clamav->canQuarantine($device, $f),
+                'mark' => $clamav->findingMark($f),
+                'outcome' => $detail === null || $detail->outcome === '' ? '' : FindingOutcome::describe($detail->outcome, $detail->reason, $detail->linksRemaining),
+            ];
         }
+    } catch (\Throwable $e) {
+        error_log('ClamAV finding facts failed: ' . get_class($e));
     }
 
-    return false;
+    return $known[$id] = $out;
 }
 
-/** The next step for a finding. */
-function rivetSecNextStep(string $provider, string $kind, bool $canQuarantine = false, bool $verified = true): string
+/** The kind of the finding that says a scan's result was lost: it names no file, so only another scan helps. */
+const RIVET_SEC_RESULT_LOST = 'scan_result_lost';
+
+/** The next step for a finding. $block: Core's reason against quarantine (null: it can be quarantined). */
+function rivetSecNextStep(string $provider, string $kind, ?string $block = 'unknown'): string
 {
+    if ($kind === RIVET_SEC_RESULT_LOST) {
+        return 'A ClamAV scan result could not be saved. Scan this computer again.';
+    }
     if (in_array($kind, RIVET_SEC_DETECTION_KINDS, true)) {
         if ($provider !== 'clamav') {
             return 'Check the computer for the activity named here, then acknowledge or resolve it.';
         }
-        if ($canQuarantine) {
-            return 'Quarantine the file from Actions if it is still there, then scan the computer again.';
-        }
-        if (!$verified) {
-            return 'Scan the computer again to confirm first. Then look at the file on the computer and remove it by hand if it is not wanted.';
-        }
+        $byHand = 'Look at the file on the computer and remove it by hand if it is not wanted.';
 
-        return 'Scan the computer again, look at the file on the computer and remove it by hand if it is not wanted. Update the agent when a version with quarantine is out.';
+        return match ($block) {
+            null => 'Quarantine the file from Actions if it is still there, then scan the computer again.',
+            FindingOutcome::BLOCK_AGENT_UPDATE => FindingOutcome::blockText($block) . ' Until then: ' . lcfirst($byHand),
+            FindingOutcome::BLOCK_UNLISTED => FindingOutcome::blockText($block) . ' Scan this computer again.',
+            FindingOutcome::BLOCK_UNREADABLE_ENTRY => FindingOutcome::blockText($block),
+            default => 'Scan the computer again. ' . $byHand,
+        };
     }
     if (str_contains($kind, 'vulnerab')) {
         return 'Update or remove the affected program; the finding clears at a later check.';
@@ -404,30 +427,20 @@ function rivetSecNextStep(string $provider, string $kind, bool $canQuarantine = 
  * @param list<array<string,mixed>> $rows finding rows
  * @param array<int,array{asset_id:int}> $devices device id => device
  * @param list<int> $visible department ids
- * @return array{owners:array<int,string>,tickets:array<string,list<array<string,mixed>>>,external:array<int,string>} tickets are keyed "asset:department"
+ * @return array{owners:array<int,string>,tickets:array<string,list<array<string,mixed>>>} tickets are keyed "asset:department"
  */
 function rivetSecFindingContext(\mysqli $mysqli, array $rows, array $devices, array $visible, bool $maySeeTickets, bool $maySeeContacts): array
 {
-    $out = ['owners' => [], 'tickets' => [], 'external' => []];
+    $out = ['owners' => [], 'tickets' => []];
     $assets = [];
-    $findings = [];
     foreach ($rows as $x) {
         $a = (int) ($devices[(int) ($x['device_id'] ?? 0)]['asset_id'] ?? 0);
         if ($a > 0) {
             $assets[$a] = $a;
         }
-        if (($x['provider'] ?? '') === 'clamav') {
-            $findings[] = (int) $x['id'];
-        }
     }
     $in = implode(',', $assets);
     $depts = implode(',', array_map('intval', $visible));
-    if ($findings !== []) {
-        $r = mysqli_query($mysqli, 'SELECT id, external_id FROM security_finding WHERE id IN (' . implode(',', $findings) . ')');
-        while ($r && ($row = mysqli_fetch_assoc($r))) {
-            $out['external'][(int) $row['id']] = (string) $row['external_id'];
-        }
-    }
     if ($in !== '' && $maySeeContacts && $depts !== '') {
         $r = mysqli_query($mysqli, "SELECT asset_id, contact_name FROM assets JOIN contacts ON contact_id = asset_contact_id WHERE asset_id IN ($in) AND contact_client_id IN ($depts)");
         while ($r && ($row = mysqli_fetch_assoc($r))) {
