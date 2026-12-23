@@ -306,6 +306,10 @@ run_pre_update_backup() {
         if [[ "${brc}" -eq 5 ]]; then
             # IT-RT14: backup.sh wrote the archive, but the restore tools would refuse its database dump: it is not a way back
             die "The pre-update backup was written, but its database dump would be REFUSED by the restore tools (deploy/backup.sh exit 5 — the reason is printed above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that object and re-run, or pass --no-backup-confirmed to update without a restorable backup."
+        elif [[ "${brc}" -eq 7 ]]; then
+            # an update does not touch uploads/, and the database is in the archive
+            warn "The pre-update backup holds the database but NOT uploads/ (deploy/backup.sh exit 7: uploads/ is a link). Continuing with the update. Back up uploads/ separately, or use a bind mount instead of the link (deploy/README.md, \"Uploads on another disk\")."
+            return 0
         elif [[ "${ACCEPT_UNVERIFIED_BACKUP}" -eq 1 && ( "${brc}" -eq 6 || "${brc}" -eq 4 || "${brc}" -eq 3 ) ]]; then
             # IT-RT16: the archive exists; only its check / snapshot / off-site copy is incomplete. Opt-in, loud, never for exit 5.
             warn "The pre-update backup was written but deploy/backup.sh exited ${brc} (6 = dump check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing because --accept-unverified-backup was passed: treat that archive as NOT proven restorable."
