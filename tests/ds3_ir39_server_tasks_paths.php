@@ -33,7 +33,9 @@ foreach ([$root . '/admin/update.php'] as $f) {
 }
 $ok(!str_contains($cmds, "sudo bash $app/") && !str_contains((string) $first['command'], "$app/deploy/"), 'the host step runs nothing from the app folder');
 $copy = sys_get_temp_dir() . '/tool_' . bin2hex(random_bytes(4)); mkdir($copy); touch("$copy/update.sh");
+$ok(str_contains(trustedToolingCommands('www-data', $app, $copy), 'git clone'), 'an older copy that cannot fetch from the app folder is replaced by a fresh download');
+mkdir("$copy/lib"); file_put_contents("$copy/lib/common.sh", "upload=(\"--upload-pack=runuser -u x -- git-upload-pack\")\n");
 $ok(str_starts_with(trustedToolingCommands('www-data', $app, $copy), "$copy/update.sh --app-dir=") && str_contains(trustedToolingCommands('www-data', $app, $copy), '--trust-commit=<commit id from the release page>'), 'with a root-owned copy, the copy refreshes itself');
-unlink("$copy/update.sh"); rmdir($copy);
+unlink("$copy/update.sh"); unlink("$copy/lib/common.sh"); rmdir("$copy/lib"); rmdir($copy);
 $ok(str_contains(trustedToolingCommands('www-data', $app, '/nonexistent'), 'git clone') && str_contains(trustedToolingCommands('www-data', $app, '/nonexistent'), '--web-user='), 'without one, a fresh download made by root');
 exit($fails > 0 ? 1 : 0);

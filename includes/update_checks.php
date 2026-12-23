@@ -250,13 +250,14 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
 function trustedToolingCommands(string $webUser, string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string
 {
     $app = escapeshellarg($appDir);
-    if (is_file("$copy/update.sh")) {
+    // An older copy cannot fetch from a .git that belongs to the web user (standard git of Ubuntu 22.04 and 24.04): only a copy that can is told to refresh itself.
+    if (is_file("$copy/update.sh") && str_contains((string) @file_get_contents("$copy/lib/common.sh"), '--upload-pack=runuser')) {
         return "$copy/update.sh --app-dir=$app --refresh-tooling --trust-commit=<commit id from the release page>\n"
             . "$copy/install-trusted-tooling.sh --repoint-units\nsystemctl daemon-reload";
     }
 
     return "d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && git -C \"\$d\" checkout -q <commit id from the release page>\n"
-        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload";
+        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload\nrm -rf \"\${d:?}\"";
 }
 
 /**
@@ -285,7 +286,7 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
     }
     $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, take the commit id of this release from the release page on GitHub (not from this server) and run:';
     if (is_readable("$copy/lib/common.sh")) {
-        $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
+        $old = array_filter(glob("$dir/deploy/{*.sh,*.py,lib/*.sh,lib/*.php,lib/*.py}", GLOB_BRACE) ?: [],
             static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
         if (!$old) {
             return $rmm;
@@ -315,6 +316,13 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
 
         return $rmm . '<div class="alert alert-warning">The restore tool on this server is older than the app. To have it refresh by itself from GitHub after every update, run once: <code>'
             . htmlspecialchars($enable, ENT_QUOTES, 'UTF-8') . '</code></div>';
+    }
+    if (!str_contains((string) @file_get_contents("$copy/lib/common.sh"), '--upload-pack=runuser')) {
+        // an older copy cannot refresh itself from this app folder: a fresh download by root replaces it
+        $owner = function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data';
+
+        return $rmm . '<div class="alert alert-warning">' . $text . ' in a root shell (umask 022), then delete the downloaded folder: <pre class="mb-0">'
+            . htmlspecialchars(trustedToolingCommands($owner, $dir, $copy), ENT_QUOTES, 'UTF-8') . '</pre></div>';
     }
     // Only the root-owned copy is run, and the operator brings the commit id: nothing this page could be changed to say is executed.
     $command = 'sudo ' . $copy . '/update.sh --app-dir=' . escapeshellarg($dir) . ' --refresh-tooling --trust-commit=<commit id from the release page>';
