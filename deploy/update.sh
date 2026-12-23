@@ -445,6 +445,21 @@ run_git_pull() {
     fi
 }
 
+# remove_config_leftovers(): a temporary copy of config.php (.config.php. and 8 letters or digits) stays behind when its writer is killed
+# outright, and it holds the same secrets. Only that name, only plain files in the application folder, and only after an hour, so none that is
+# being written. Removed by an unprivileged account that can write the folder, never by root. Never stops the update.
+remove_config_leftovers() {
+    local user
+    for user in "$( (rivetit_web_user "${APP_DIR}") 2>/dev/null || true)" "${OWNER}"; do
+        [[ -n "${user}" && "${user}" != "root" ]] && sudo -u "${user}" test -w "${APP_DIR}" || continue
+        sudo -u "${user}" find "${APP_DIR}/." -maxdepth 1 -type f -regextype posix-extended \
+            -regex '.*/\.config\.php\.[A-Za-z0-9]{8}' -mmin +60 -delete \
+            || warn "Could not remove old temporary copies of config.php (.config.php.*) in ${APP_DIR}; delete them by hand."
+        return 0
+    done
+    warn "No unprivileged account can write ${APP_DIR}; old temporary copies of config.php (.config.php.*) there were not looked for."
+}
+
 # run_preflight(): the database account must be able to take the update (RivetCore's reporting views need CREATE VIEW). Nothing changes
 # before it passes; the check and the exact GRANT it prints live in includes/db_privileges.php.
 run_preflight() {
@@ -619,6 +634,7 @@ main() {
 
     run_git_pull
     run_composer_install
+    remove_config_leftovers
     run_db_migrations
     # Existing installs gain the dedicated Redis instance on their next update (idempotent, never fatal).
     ensure_rivetit_redis "${SCRIPT_DIR}/templates"

@@ -307,6 +307,7 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
         </form>
     </div>
 </div>
+<?php require_once dirname(__DIR__) . '/includes/rmm_vuln_admin.php'; echo rivetEaVulnCard($mysqli, $rmm, (array) $cfg['features'], (string) $csrf); ?>
 
 <?php
 // RivetCore 1.0.0-rc.22 change monitoring: the switch (off by default) and the presets in force. Read-only presets; the full management screens are a later task.

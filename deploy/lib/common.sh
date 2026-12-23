@@ -2274,8 +2274,28 @@ apply_settings_enc_key() {
     fi
 
     info "Applying the backup's settings-encryption key to ${config_file}..."
-    # the script and the key go over stdin, never on a command line
-    printf '%s\n' "s/^\\\$config_settings_enc_key = '.*';\$/\\\$config_settings_enc_key = '${key}';/" | "${writer[@]}" sed -i -f - -- "${config_file}" \
+    # the script and the key go over stdin, never on a command line. The new file holds the same secrets as config.php: it is written beside it
+    # as .config.php.XXXXXXXX (a dot name, refused by the web rules), private (0600) until it gets config.php's owner, group and mode just before
+    # the rename, and removed on exit, INT, TERM and HUP (update.sh clears one that a kill left).
+    printf '%s\n' "s/^\\\$config_settings_enc_key = '.*';\$/\\\$config_settings_enc_key = '${key}';/" | "${writer[@]}" bash -c '
+        set -e
+        umask 077
+        tmp=""
+        # Stopped as root, this shell is signalled twice (the group, then runuser), and the second must not cut the removal short. So every
+        # trap first ignores further signals and removes the copy itself. PIPE is ignored: the log pipe dies with the same signal.
+        drop() { trap "" HUP INT TERM; [[ -z "${tmp}" ]] || rm -f -- "${tmp}"; }
+        trap "" PIPE
+        trap drop EXIT
+        trap "drop; exit 129" HUP
+        trap "drop; exit 130" INT
+        trap "drop; exit 143" TERM
+        tmp="$(mktemp "$(dirname -- "$1")/.config.php.XXXXXXXX")"
+        sed -f - -- "$1" > "${tmp}"
+        # as sed -i did: the owner and group where the writer may set them, else the group, else its own
+        chown --reference="$1" -- "${tmp}" 2>/dev/null || chgrp --reference="$1" -- "${tmp}" 2>/dev/null || true
+        chmod --reference="$1" -- "${tmp}"
+        mv -fT -- "${tmp}" "$1"
+    ' _ "${config_file}" \
         || die "Could not write the settings-encryption key into ${config_file}."
     printf '%s\n' "${key}" | "${writer[@]}" grep -qF -f - -- "${config_file}" || die "The settings-encryption key is not in ${config_file} after the rewrite."
     success "config_settings_enc_key restored from the backup's manifest — SMTP/IMAP passwords, RMM/webhook secrets, and the wrapped vault master key should now decrypt normally."

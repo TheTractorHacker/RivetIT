@@ -344,6 +344,28 @@ if (isset($_POST['save_change_monitor'])) {
 
 // Software inventory switch and the two history limits (RivetCore 1.0.0-rc.9). RmmAdmin validates and audits; only values that changed are written, so an install on
 // the legacy feature defaults (features_json NULL) or the default limits stays that way until an administrator actually changes something here.
+if (isset($_POST['save_vulnerability_settings'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    $cur = $rmm->readModel()->settingsSummary();
+    $want = !empty($_POST['feature_vulnerability_scan']);
+    if ($want === !empty($cur['features']['vulnerability_scan'])) {
+        flash_alert('No change to save.', 'info');
+        redirect();
+    }
+    if ($want && empty($cur['features']['inventory_software'])) {
+        flash_alert('Switch on "Collect installed software" first. Nothing was saved.', 'error');
+        redirect();
+    }
+    $features = $cur['features'];
+    $features['vulnerability_scan'] = $want;
+    $r = $ea_admin->saveSettings($ea_who, ['features_json' => $features]);
+    if ($r->ok) {
+        $rmm->syncState();
+        logAction('RMM', 'Settings Changed', "$session_name switched vulnerability scanning " . ($want ? 'ON' : 'off'));
+    }
+    ea_flash_result($r, 'Vulnerability scanning is now ' . ($want ? 'on. The first lists load with the next scheduled run.' : 'off.'));
+}
+
 if (isset($_POST['save_inventory_settings'])) {
     validateCSRFToken($_POST['csrf_token']);
     $cur = $rmm->readModel()->settingsSummary();

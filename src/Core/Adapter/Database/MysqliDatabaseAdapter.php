@@ -29,43 +29,15 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
         if (isset(self::$open[$this->mysqli])) {
             return true;
         }
-        // accepted outside a transaction, refused with error 1568 inside one (also one opened directly on mysqli)
+        // MariaDB's own answer (RivetIT needs MariaDB): a question that changes nothing, so a read only session stays read only
         try {
-            if ($this->mysqli->query('SET TRANSACTION READ WRITE') !== false) {
-                return false;
-            }
-        } catch (\mysqli_sql_exception $e) {
-            return (int) $e->getCode() === 1568 ? true : null;
+            $res = $this->mysqli->query('SELECT @@in_transaction');
+        } catch (\mysqli_sql_exception) {
+            return null;
         }
+        $row = $res instanceof \mysqli_result ? $res->fetch_row() : null;
 
-        return $this->mysqli->errno === 1568 ? true : null;
-    }
-
-    /** The connection this adapter runs on, for edition code that must write on the same one (same transaction). */
-    public function connection(): \mysqli
-    {
-        return $this->mysqli;
-    }
-
-    public function fetchOne(string $sql, array $params = []): ?array
-    {
-        [$rows] = $this->run($sql, $params);
-
-        return $rows[0] ?? null;
-    }
-
-    public function fetchAll(string $sql, array $params = []): array
-    {
-        [$rows] = $this->run($sql, $params);
-
-        return $rows;
-    }
-
-    public function execute(string $sql, array $params = []): ExecutionResult
-    {
-        [, $result] = $this->run($sql, $params);
-
-        return $result;
+        return $row === null ? null : (int) $row[0] !== 0;
     }
 
     public function transaction(callable $callback): mixed

@@ -830,8 +830,14 @@ if (!function_exists('setConfigFlagAtomic')) {
         }
 
         $dir  = dirname($file);
-        $tmp  = tempnam($dir, 'cfg_');
-        if ($tmp === false) throw new RuntimeException("Failed to create temp file in $dir");
+        // A copy of config.php: a dot name (refused by the web server rules, cleared by update.sh if left), private until just before the rename.
+        $tmp  = $dir . '/.config.php.' . bin2hex(random_bytes(4));
+        register_shutdown_function(static function () use ($tmp): void { if (is_file($tmp)) { @unlink($tmp); } });
+        $umask = umask(0077);
+        $h = @fopen($tmp, 'x');
+        umask($umask);
+        if ($h === false) throw new RuntimeException("Failed to create temp file in $dir");
+        fclose($h);
         if (file_put_contents($tmp, $cfg, LOCK_EX) === false) {
             @unlink($tmp);
             throw new RuntimeException("Failed to write temp config");
