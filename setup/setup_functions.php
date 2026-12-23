@@ -1331,8 +1331,19 @@ if (!function_exists('setupPublishQuarantine')) {
 
 if (!function_exists('setupUploadsTargetProblem')) {
     /** Why the staged files cannot be put into $uploadDir, or null. Called before anything is changed. */
-    function setupUploadsTargetProblem(string $uploadDir, string $stageDir): ?string {
+    function setupUploadsTargetProblem(string $uploadDir, string $stageDir, int $linkOwner = 0): ?string {
         $uploadDir = rtrim($uploadDir, '/');
+        // A linked uploads folder: the same rule and words as rivetit_uploads_link_problem() in deploy/lib/common.sh.
+        if (is_link($uploadDir)) {
+            clearstatcache();
+            $me = fileowner($stageDir);   // the staging folder was just made by this process
+            $real = realpath($uploadDir);
+            $link = lstat($uploadDir);
+            if ($link['uid'] !== $linkOwner || $real === false || !is_dir($real) || fileowner($real) !== $me
+                || str_starts_with(realpath(dirname($uploadDir)) . '/', rtrim($real, '/') . '/')) {
+                return 'uploads is a link that cannot be used: the link must belong to root (chown -h root:root on it) and lead to a folder of the web server account that does not hold the app';
+            }
+        }
         if (!is_dir($uploadDir)) {
             return is_writable(dirname($uploadDir)) ? null : 'the uploads folder does not exist and cannot be created';
         }
@@ -1388,12 +1399,12 @@ if (!function_exists('setupPublishUploads')) {
         $failed = [];
         $ownHtaccess = is_file("$uploadDir/.htaccess") && !is_link("$uploadDir/.htaccess") ? file_get_contents("$uploadDir/.htaccess") : false;
         unset($guards['.htaccess']);   // uploads/.htaccess is never taken from a backup
-        $writeGuards = static function () use ($uploadDir, $guards, $ownHtaccess, &$failed): void {
+        if ($ownHtaccess !== false) {
+            $guards['.htaccess'] = $ownHtaccess;   // the server's own stays untouched; the shipped one never takes its place
+        }
+        $writeGuards = static function () use ($uploadDir, $guards, &$failed): void {
             try {
                 rivetUploadWriteGuards($uploadDir, $guards);
-                if ($ownHtaccess !== false && @file_put_contents("$uploadDir/.htaccess", $ownHtaccess) !== strlen($ownHtaccess)) {
-                    $failed['uploads/.htaccess'] = true;
-                }
             } catch (Throwable $e) {
                 error_log('RivetIT setup restore: ' . $e->getMessage());
                 $failed['guard files (' . rivetUploadPrintable($e->getMessage()) . ')'] = true;

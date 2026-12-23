@@ -1894,10 +1894,35 @@ load_settings_key_file() {
 # checked, and rsync/chown/chmod then work through /proc/self/fd/N, so a swap after the check changes nothing; (3) rsync gets -rlptD --safe-links
 # --no-owner --no-group (symlinks it copies are never ones pointing outside the tree), chown -R/find -H never traverse a link inside it.
 # The web user comes from rivetit_web_user when this shell is root; chown is skipped for a non-root caller (tests).
+rivetit_sync_uploads_user() {   # APP_DIR: the account uploads/ belongs to
+    if _rivetit_is_root; then rivetit_web_user "$1"; else id -un; fi
+}
+
+# rivetit_uploads_link_problem APP_DIR: why a linked uploads/ cannot be used; prints nothing for a folder or a usable link. The link must be
+# root's (an administrator made it) and lead to a folder of the web user that does not hold the app. Same rule and words as
+# setupUploadsTargetProblem() in setup/setup_functions.php.
+rivetit_uploads_link_problem() {
+    local app="$1" up="$1/uploads" user real owner=0
+    [[ -L "${up}" ]] || return 0
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" != "1" || "${EUID}" -eq 0 ]] || owner="${RIVETIT_TRUST_LINK_UID:-0}"   # tests cannot make a root-owned link
+    user="$(rivetit_sync_uploads_user "${app}")" || exit 1
+    real="$(readlink -f -- "${up}" || true)"
+    if [[ "$(stat -c '%u' -- "${up}")" == "${owner}" && -n "${real}" && -d "${real}" && "$(stat -c '%U' -- "${real}")" == "${user}" \
+        && "$(readlink -f -- "${app}")/" != "${real%/}/"* ]]; then
+        return 0
+    fi
+    echo "uploads is a link that cannot be used: the link must belong to root (chown -h root:root on it) and lead to a folder of the web server account that does not hold the app"
+}
+
 rivetit_sync_uploads() {
     local src="$1" app="$2" up ist type owner id1 id2 fd wu="" wg="" fdp
     up="${app}/uploads"
     if [[ ! -e "${up}" && ! -L "${up}" ]]; then mkdir -- "${up}" || die "Cannot create ${up}."; fi
+    local why
+    why="$(rivetit_uploads_link_problem "${app}")" || exit 1
+    [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
+    # a usable link is resolved once; everything below works on the folder it leads to
+    if [[ -L "${up}" ]]; then up="$(readlink -f -- "${up}")"; fi
     ist="$(stat -c "%F|%U|%d:%i" -- "${up}" 2>/dev/null)" || die "Cannot inspect ${up}."
     type="${ist%%|*}"; owner="${ist#*|}"; id1="${owner#*|}"; owner="${owner%%|*}"
     [[ ! -L "${up}" && "${type}" == "directory" ]] || die "Refusing to restore uploads: ${up} is a ${type} (a symlink or non-directory); root will not write through it. Remove it and re-run."
@@ -2057,7 +2082,9 @@ rivetit_publish_quarantine() {
 RIVETIT_UPLOAD_TOOL_DIR=""
 rivetit_prepare_upload_tool() {
     local dest="$1/uploads" probe
-    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    local why
+    why="$(rivetit_uploads_link_problem "$1")" || exit 1
+    [[ -z "${why}" ]] || die "Nothing was changed: ${why}."
     RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
     install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
     probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"

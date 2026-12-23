@@ -435,7 +435,13 @@ EOF
 
     info "Bundling the database dump with ${APP_DIR}/uploads into ${combined}..."
     local -a tar_members=(-C "$(dirname "${sql_file}")" "$(basename "${sql_file}")" "$(basename "${manifest_file}")" "${snapshot_member[@]}" "${pg_member[@]}")
-    if [[ -d "${APP_DIR}/uploads" ]]; then
+    local link_problem=""
+    link_problem="$(rivetit_uploads_link_problem "${APP_DIR}")" || exit 1
+    [[ -z "${link_problem}" ]] || warn "The files in uploads/ are NOT in this backup: ${link_problem}."
+    if [[ -L "${APP_DIR}/uploads" && -z "${link_problem}" ]]; then
+        # a linked uploads/ is archived by its contents, under the name uploads/ (tar alone would store only the link)
+        tar_members+=(--transform='flags=r;s,^\.,uploads,' -C "$(readlink -f -- "${APP_DIR}/uploads")" .)
+    elif [[ -d "${APP_DIR}/uploads" ]]; then
         tar_members+=(-C "${APP_DIR}" uploads)
     else
         warn "${APP_DIR}/uploads does not exist; backing up the database only. (Every RivetIT install creates this directory — check --app-dir is correct.)"
