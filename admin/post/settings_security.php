@@ -169,6 +169,12 @@ if (isset($_POST['edit_security_settings'])) {
         redirect();
     }
     $config_login_key_secret_stored_plain = '';
+    // a secret that can't be read was shown as an empty field: empty keeps it, and the "required" switch stays as chosen
+    $stored_login_key = (string) (mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_login_key_secret FROM settings WHERE company_id = 1"))['config_login_key_secret'] ?? '');
+    $keep_login_key = $login_key_typed === '' && secUnreadable($stored_login_key);
+    if ($keep_login_key) {
+        $config_login_key_secret_stored_plain = $stored_login_key;
+    }
     if ($login_key_typed !== '') {
         try {
             $config_login_key_secret_stored_plain = encryptSetting($login_key_typed);
@@ -182,7 +188,7 @@ if (isset($_POST['edit_security_settings'])) {
         }
     }
     // Disallow turning on login key without a secret
-    if ($login_key_typed === '') {
+    if ($login_key_typed === '' && !$keep_login_key) {
         $config_login_key_required = 0;
     }
     $config_login_key_secret_stored = mysqli_real_escape_string($mysqli, $config_login_key_secret_stored_plain);
