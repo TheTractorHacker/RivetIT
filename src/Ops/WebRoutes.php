@@ -150,7 +150,7 @@ final class WebRoutes
         $q = static fn(string $v) => preg_match('~^[A-Za-z0-9_./=:-]+$~', $v) ? $v : escapeshellarg($v);
         // Never a script from the web folder: the root-owned copy when there is one, otherwise a fresh download by root.
         $copy = '/usr/local/lib/rivetit';
-        if (is_file("$copy/src/Ops/WebRoutes.php")) {
+        if (is_file("$copy/src/Ops/WebRoutes.php") && is_file("$copy/deploy/lib/common.sh")) {
             return "sudo $copy/" . self::APPLY_SCRIPT . ' --domain ' . $q($domain);
         }
         $name = preg_match('~^[A-Za-z0-9.:-]+$~', $domain) ? $domain : '<your domain>';

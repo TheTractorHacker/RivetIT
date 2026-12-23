@@ -483,9 +483,9 @@ Server half of rivet-core `docs/rmm/BUILD_HOST_PROTOCOL.md` (setup of the machin
 One command sets this server up as a build host, the same steps that were done by hand on 2026-10-19:
 
 ```
-sudo /path/to/app/deploy/setup-build-host.sh           # asks one question about Docker; --yes skips it
-sudo /path/to/app/deploy/setup-build-host.sh --check   # changes nothing, shows what it would do
-sudo /path/to/app/deploy/setup-build-host.sh --uninstall [--purge-docker]
+sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=/path/to/app           # asks one question about Docker; --yes skips it
+sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=/path/to/app --check   # changes nothing, shows what it would do
+sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --uninstall [--purge-docker]
 ```
 
 `deploy/install.sh` offers it as a question (`--with-build-host`, `--no-build-host`, or `RIVETIT_WITH_BUILD_HOST=1|0` unattended; default no, and not with `--skip-tls`). The Agent updates page shows the command under Build on my build host.

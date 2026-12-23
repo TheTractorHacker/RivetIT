@@ -11,8 +11,9 @@
 #   requires into the app tree; the ones that DO load app code (admin_auth_check.php, restore_drill's cron/restore_drill.php) are run
 #   as the web user instead, never as root. The copy is taken at install time: install or re-run it only from a tree you trust.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
-#   sudo deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
+# ("$d" = a fresh download made by root: docs/DEPLOYMENT.md, "Running the server tools as root")
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
+#   bash "$d"/deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
 # The helper library this script sources is its own (next to it), never the one in the tree being copied. install.sh and
 # full-restore-deploy.sh run it for you, from a reviewed clone, and then continue from the root-owned copy.
 # The vendor RMM scripts are PINNED (IT-DS-28 residual a). The web user can rewrite vendor/, so a copy taken from it proves nothing. The
@@ -32,8 +33,27 @@
 # Re-running with none of these keeps an already-installed, still-verifying rmm/ copy unchanged (update.sh does that); after a rivet-core
 # upgrade re-run with --rmm-from-ref=<commit> (or new pins) to refresh it.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
 UNITS_ONLY=0
@@ -161,6 +181,12 @@ if [[ -f "${DEST}/refresh.state" ]] && ! diff -rq -- "${DEST}/deploy" "${DEST}/d
 fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
+fi_sources=0
+for f in "${RIVETIT_TOOL_SOURCES[@]}"; do
+    from="$(dirname "${SRC}")/${f}"
+    if [[ -f "${from}" && ! -L "${from}" ]]; then install -d -m 0755 "${DEST}/src/Ops"; install -m 0644 -- "${from}" "${DEST}/${f}"; else rm -f -- "${DEST:?}/${f}"; fi_sources=1; fi
+done
+[[ "${fi_sources}" -eq 0 || "${SRC}" == "${DEST}/deploy" ]] || echo "NOTE: ${f%/*} is not next to this copy of deploy/: apply-web-routes.sh cannot run until the tools are refreshed."
 fi
 # Root-only staging area for backups (IT-DS-twin-R11 follow-up): the web user cannot write it. 0711: traversable, names are random.
 install -d -m 0711 "${DEST}/stage"

@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 # RivetIT box hardening.
 #
@@ -12,12 +31,12 @@ set -euo pipefail
 # new instance, but it is also meant to be run BY ITSELF, directly, by a
 # company that already has RivetIT running from a manual/older
 # setup and just wants to retrofit this hardening onto it:
-#   sudo deploy/harden.sh                 # box-wide hardening only
-#   sudo deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh                 # box-wide hardening only
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
 #       --ssl-cert /etc/ssl/certs/rivetit.example.com.crt \
 #       --ssl-cert-key /etc/ssl/private/rivetit.example.com.key
 #                                          # also (re)render that vhost hardened
-#   sudo deploy/harden.sh --dry-run       # preview every action, change nothing
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh --dry-run       # preview every action, change nothing
 #
 # This script does NOT install nginx, php-fpm, or mariadb-server themselves -
 # it hardens infrastructure that's assumed to already be there (that's
@@ -65,7 +84,7 @@ command -v announce  >/dev/null 2>&1 || announce()  { printf '[!] ACTION: %s\n' 
 # from Preflight below.
 if ! command -v require_root >/dev/null 2>&1; then
     require_root() {
-        [[ "$(id -u)" -eq 0 ]] || die "Must be run as root (sudo deploy/harden.sh ...) - every step here touches system-owned paths (/etc/php, /etc/mysql, /etc/nginx, /etc/fail2ban, ufw, apt)."
+        [[ "$(id -u)" -eq 0 ]] || die "Must be run as root (sudo /usr/local/lib/rivetit/deploy/harden.sh ...) - every step here touches system-owned paths (/etc/php, /etc/mysql, /etc/nginx, /etc/fail2ban, ufw, apt)."
     }
 fi
 if ! command -v detect_os >/dev/null 2>&1; then

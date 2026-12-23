@@ -13,6 +13,25 @@
 #
 # See print_help() below for the full flag reference.
 set -euo pipefail
+# root-location-check (the same text in every script here; tests/deploy_no_root_from_app.sh)
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        read -r _u _g _m < <(stat -L -c '%u %g %a' -- "${_p}"); _ok=1
+        [ "${_u}" = 0 ] || [ "${_u}" = "${SUDO_UID:-0}" ] || _ok=0
+        (( (8#${_m} & 2) == 0 )) || _ok=0
+        if (( (8#${_m} & 16) != 0 )) && [ "${_g}" != 0 ]; then   # group write counts when someone else is in the group, or with an ACL
+            _n="$(getent passwd "${_u}" | cut -d: -f1 || true)"
+            _o="$( { getent group "${_g}" | cut -d: -f4 | tr ',' '\n'; getent passwd | awk -F: -v g="${_g}" '$4==g{print $1}'; } | grep -vxF -e "" -e root -e "${_n}" || true)"
+            [ -z "${_o}" ] && [ "$(ls -ld -- "${_p}" | cut -c11)" != "+" ] || _ok=0
+        fi
+        if [ "${_ok}" = 0 ]; then
+            logger -p auth.err -t rivetit-deploy -- "refused to run as root from ${_p}" 2>/dev/null || true
+            echo "Refusing to run as root from ${_p}: another account can change it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+    unset _p _u _g _m _ok _n _o
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
@@ -210,7 +229,7 @@ Deployment options:
                             Docker and gives ONE account (rivetit-build) docker group
                             membership, which is root-equivalent for that account.
                             Needs a working https site (not --skip-tls). Can be added
-                            later: sudo deploy/setup-build-host.sh
+                            later: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=<app>
   --no-build-host            Do not install it and do not ask. Without either flag an
                             interactive run asks [y/N]; an unattended run defaults to
                             no. Environment: RIVETIT_WITH_BUILD_HOST=1 or 0.
@@ -1572,16 +1591,16 @@ maybe_install_build_host() {
         *) warn "RIVETIT_WITH_BUILD_HOST has the value '${WITH_BUILD_HOST}'; expected 1 or 0. Skipping the RMM Agent Builder."; WITH_BUILD_HOST=0 ;;
     esac
     if [[ "${WITH_BUILD_HOST}" -ne 1 ]]; then
-        info "Skipping the RMM Agent Builder (install it later with: sudo ${SCRIPT_DIR}/setup-build-host.sh)."
+        info "Skipping the RMM Agent Builder (install it later with: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR})."
         return 0
     fi
     if [[ "${SKIP_TLS}" -eq 1 ]]; then
-        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo ${SCRIPT_DIR}/setup-build-host.sh' once TLS works."
+        warn "The RMM Agent Builder needs an https site with a trusted certificate, and --skip-tls leaves a self-signed one. Not installing it now; run 'sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR}' once TLS works."
         return 0
     fi
     info "Installing the RMM Agent Builder (deploy/setup-build-host.sh)..."
     if ! "${SCRIPT_DIR}/setup-build-host.sh" --yes "--app-dir=${APP_DIR}" "--site-url=https://${DOMAIN}"; then
-        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo ${SCRIPT_DIR}/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
+        warn "The RMM Agent Builder did not finish. The RivetIT install itself is fine. Fix the message above and re-run: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh --app-dir=${APP_DIR} --site-url=https://${DOMAIN}"
     fi
 }
 
