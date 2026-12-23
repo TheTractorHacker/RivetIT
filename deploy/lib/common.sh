@@ -1896,17 +1896,32 @@ rivetit_uploads_link_problem() {
     echo "$1/uploads is a link. The restore and backup scripts do not work through a link: to keep uploads on another disk, mount it there with a bind mount instead (deploy/README.md, \"Uploads on another disk\")"
 }
 
-# rivetit_uploads_owner_problem APP_DIR: why the web user could not replace what is in uploads/; prints nothing otherwise.
+# rivetit_uploads_owner_problem APP_DIR: why the old content of uploads/ could not be replaced; prints nothing when it can. A file of another
+# account does not matter (it is removed from a folder of the web user's and written again); a FOLDER of another account does, and so does
+# anything marked immutable or append-only. Looked at as the web user, before anything changes.
 rivetit_uploads_owner_problem() {
-    local up="$1/uploads" user other
+    local up="$1/uploads" user other way
     [[ -d "${up}" && ! -L "${up}" ]] || return 0
     user="$(rivetit_sync_uploads_user "$1")" || exit 1
+    way='rename the uploads folder and create a new one (deploy/README.md, "When uploads cannot be replaced")'
     other="$(as_app_user "$1" find -P "${up}" -type d '!' -user "${user}" -print -quit 2>/dev/null || true)"
-    [[ -z "${other}" ]] || echo "${other} does not belong to the web server account ${user}, which writes the restored files. Look at what is there, then: chown -R ${user} ${up}"
+    if [[ -n "${other}" ]]; then
+        echo "${other} is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
+        return 0
+    fi
+    command -v lsattr >/dev/null 2>&1 || return 0
+    other="$(as_app_user "$1" lsattr -R -a "${up}" 2>/dev/null | awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ { sub(/^[^ ]+ +/, ""); if ($0 !~ /\/\.\.$/) { print; exit } }' || true)"
+    [[ -z "${other}" ]] || echo "${other} is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
+}
+
+# rivetit_guards_now APP_DIR: the guard files (index.php, .htaccess) go in before the files are copied, and again when the copy stops.
+rivetit_guards_now() {
+    ( rivetit_write_upload_guards "$1" "${RIVETIT_WORK_DIR:-/nonexistent}" ) \
+        || warn "The guard files in $1/uploads could not be written. Do not open the site until a restore has finished."
 }
 
 rivetit_sync_uploads() {
-    local src="$1" app="$2" up why stage wu="" wg=""
+    local src="$1" app="$2" up why hold stage wu="" wg="" removed=0 copied=0
     up="${app}/uploads"
     why="$(rivetit_uploads_link_problem "${app}")" || exit 1
     [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
@@ -1917,17 +1932,29 @@ rivetit_sync_uploads() {
     fi
     why="$(rivetit_uploads_owner_problem "${app}")" || exit 1
     [[ -z "${why}" ]] || die "Refusing to restore uploads: ${why}."
-    # the web user reads its copy from a folder of its own
-    stage="$(mktemp -d)"; register_tmpfile "${stage}"
+    # the web user reads its copy from a folder only it and root can reach, under one of root's (nothing else can be put in its place)
+    hold="$(mktemp -d)"; register_tmpfile "${hold}"
+    stage="${hold}/stage"; mkdir -- "${stage}" || die "Cannot stage the backup's uploads."
     mv -- "${src}" "${stage}/uploads" || die "Cannot stage the backup's uploads."
-    if [[ -n "${wu}" ]]; then chown -R -h -- "${wu}:${wg}" "${stage}" || die "Cannot hand the staged uploads to ${wu}."; fi
-    info "Restoring uploads into ${up}${wu:+ as ${wu}}..."
+    if [[ -n "${wu}" ]]; then
+        { chown -R -h -- "${wu}:${wg}" "${stage}" && chgrp -- "${wg}" "${hold}" && chmod 710 "${hold}"; } || die "Cannot hand the staged uploads to ${wu}."
+    fi
+    info "Restoring uploads into ${up}${wu:+ as ${wu}}: the old content is removed, then the backup's files are copied..."
+    as_app_user "${app}" find -P "${up}/" -type d -user "${wu:-$(id -un)}" -exec chmod u+rwx {} + 2>/dev/null || true
+    as_app_user "${app}" find -P "${up}/" -mindepth 1 -delete || removed=$?
+    # the guard files before any file
+    rivetit_guards_now "${app}"
     # D770/F660 = the 750/640 base plus the group write install.sh gives uploads/
-    if ! as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 --delete "${stage}/uploads/" "${up}/"; then
-        die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
+    as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 "${stage}/uploads/" "${up}/" || copied=$?
+    # back to root before anything is cleaned up
+    [[ -z "${wu}" ]] || chown -R -h -- root:root "${hold}" || warn "Could not take back ${hold}."
+    if [[ "${removed}" -ne 0 || "${copied}" -ne 0 ]]; then
+        rivetit_guards_now "${app}"
+        die "The files in ${up} were NOT restored completely: the old content is removed before the copy, so ${up} now holds only part of the backup's files. The database and the keys are in place. Fix the cause shown above (for example free disk space), then run this restore again with the same backup. The safety backup taken at the start of this run (unless it was switched off) holds the files as they were."
     fi
     # a link found now was put there during the restore, or came with the backup: say so rather than carry on
     if [[ -n "$(as_app_user "${app}" find -P "${up}/" -type l -print -quit 2>/dev/null)" ]]; then
+        rivetit_guards_now "${app}"
         die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
     fi
     # Back-fill the index.php guard into every restored upload folder (IT-RT3-PANEL-GUARD); never fatal.

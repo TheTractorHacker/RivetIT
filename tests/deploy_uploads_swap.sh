@@ -106,4 +106,30 @@ done
 fresh; mv "$A/uploads" "$T/elsewhere.b"; ln -s "$T/elsewhere.b" "$A/uploads"; out="$(bash "$T/run.sh" backup "$T" $real 2>&1)"
 list="$(tar -tzf "$T/arch.tgz" 2>/dev/null)"
 [[ "$list" == "db.sql" && "$out" == *"NOT in this backup"*"bind mount"* ]] && ok "backup: a linked uploads is left out, with an error; the database is in the archive" || bad "backup link: $list / $out"
+# files and folders of another account, deep inside uploads/ (needs root to make them)
+if [[ $real -eq 1 ]]; then
+    for what in restore restore_admin_zip; do
+        fresh; mkdir -p "$A/uploads/clients/1/2"; chown -R www-data:www-data "$A"
+        echo stale > "$A/uploads/clients/1/2/a.pdf"; printf '# own\n' > "$A/uploads/clients/1/2/.htaccess"   # root's files
+        mkdir -p "$T/x/uploads/clients/1/2"; echo fresh > "$T/x/uploads/clients/1/2/a.pdf"
+        out="$(bash "$T/run.sh" $what "$T" 1 2>&1)"
+        [[ "$(cat "$A/uploads/clients/1/2/a.pdf" 2>/dev/null)" == fresh && "$(stat -c %U "$A/uploads/clients/1/2/a.pdf")" == www-data && -f "$A/uploads/index.php" ]] \
+            && ok "$what: a file of another account, deep inside, is replaced" || bad "$what foreign file: $out"
+        fresh; mkdir -p "$A/uploads/clients/1"; chown -R www-data:www-data "$A"; mkdir "$A/uploads/clients/1/theirs"; echo x > "$A/uploads/clients/1/theirs/f"   # root's folder
+        out="$(bash -c 'source "$1/restore.sh"; rivetit_web_user() { echo www-data; }; rivetit_prepare_upload_tool "$2"; echo WENT-ON' _ "$tool" "$A" 2>&1)"
+        [[ "$out" == *"Nothing was changed"*"clients/1/theirs is a folder of another account"* && "$out" != *WENT-ON* && "$out" != *chown* ]] \
+            && ok "$what: a folder of another account, deep inside, stops it before the database is touched" || bad "$what foreign folder: $out"
+        out="$(bash "$T/run.sh" $what "$T" 1 2>&1)"
+        [[ -f "$A/uploads/clients/old.txt" && -f "$A/uploads/clients/1/theirs/f" && ! -e "$A/uploads/clients/new.txt" ]] && ok "$what: ...and nothing in uploads changes" || bad "$what folder: $out"
+        fresh; echo x > "$A/uploads/clients/fixed.pdf"; chown -R www-data:www-data "$A"
+        if chattr +i "$A/uploads/clients/fixed.pdf" 2>/dev/null; then
+            out="$(bash "$T/run.sh" $what "$T" 1 2>&1)"
+            [[ "$out" == *"fixed.pdf is marked immutable"* && -f "$A/uploads/clients/old.txt" && ! -e "$A/uploads/clients/new.txt" ]] \
+                && ok "$what: an immutable file stops it before anything changes" || bad "$what immutable: $out"
+            chattr -i "$A/uploads/clients/fixed.pdf"
+        else
+            echo "note $what: this filesystem cannot mark a file immutable; not tried"
+        fi
+    done
+fi
 exit $fail

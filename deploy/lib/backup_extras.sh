@@ -178,8 +178,12 @@ backup_post_steps() {
             if BACKUP_OFFSITE_RESULT="$(offsite_push "${encrypted}" "${encrypted}.sha256")"; then
                 success "Off-site: ${BACKUP_OFFSITE_RESULT}"
                 local days="${OFFSITE_RETENTION_OVERRIDE:-${OFFSITE_RETENTION_DAYS:-${RETENTION_DAYS}}}" removed
-                removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
-                info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then
+                    warn "Off-site retention skipped: this backup has no uploads/, so older copies are kept."
+                else
+                    removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
+                    info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                fi
             else
                 error "Off-site copy FAILED: ${BACKUP_OFFSITE_RESULT}. The local archive is intact."
                 rc=3
