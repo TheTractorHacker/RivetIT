@@ -160,6 +160,8 @@ source "${SCRIPT_DIR}/lib/common.sh"
 rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 # shellcheck source=./lib/restore_guard.sh
 source "${SCRIPT_DIR}/lib/restore_guard.sh"
+# shellcheck source=./lib/version_check.sh
+source "${SCRIPT_DIR}/lib/version_check.sh"
 
 LOG_FILE="/var/log/itflow-restore-admin-zip.log"
 
@@ -261,6 +263,10 @@ Other options:
   --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
                               reports a problem with it (exit 3-6, e.g. 5 = its database dump would
                               be refused). Default: warn loudly and go on (the archive is kept).
+  --restore-even-if-version-unknown
+                              The restore first compares the backup's database version with the installed code: a newer backup is
+                              refused (exit 20, nothing changed), an older one is restored and the database update must be run.
+                              This option restores a backup even when the two versions cannot be compared. It never allows a newer one.
   --unattended                 Cron-friendly: log file only, no terminal echo.
   --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
                               signed under a key you do not have). NEVER the default: only after verifying where the zip came from.
@@ -311,6 +317,7 @@ parse_args() {
             --unattended)               UNATTENDED=1 ;;
             --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
+            --restore-even-if-version-unknown) RESTORE_UNKNOWN_VERSION_OK=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -765,6 +772,7 @@ main() {
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
     # Every check comes before the first change.
     [[ ! -f "${EXTRACT_DIR}/rmm-postgres.dump" ]] || rivetit_require_postgres_restore
+    check_backup_version "${APP_DIR}" "${EXTRACT_DIR}/db.sql"
     rivetit_work_dir
     rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${RIVETIT_WORK_DIR}"
     prepare_uploads
@@ -799,6 +807,7 @@ main() {
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME} admin_user_mode=${ADMIN_AUTH_VERIFIED}"
+    remind_database_update "${APP_DIR}"
     info "Reminder: credential vault data decrypts with each user's own password-derived key, not a separate secret in the dump. If the admin password changed after this backup was taken, use Settings -> Backup's 'retrieve master key' option (admin only) if vault access is needed."
 }
 
