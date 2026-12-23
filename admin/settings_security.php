@@ -192,7 +192,7 @@ foreach (($kp_inventory['totals'] ?? []) as $kp_label => $kp_n) {
             <?php if ($kp_status['source'] === 'file' && $kp_status['writable']) { ?>
                 <button type="submit" name="keys_action" value="add_key" class="btn btn-outline-primary confirm-link"><i class="fas fa-fw fa-plus me-1"></i>Add a new key and make it active</button>
             <?php } elseif ($kp_status['source'] === 'file') { ?>
-                <span class="text-secondary small align-self-center">The web server cannot write the key file (as it should not): add, activate and retire keys on the server with <code>sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<?php echo nullable_htmlentities(dirname(__DIR__)); ?> add-key</code> (or <code>set-active</code>, <code>retire</code>). The rewrap works from here.</span>
+                <span class="text-secondary small align-self-center">The web server cannot write the key file (as it should not): add, activate and retire keys on the server with <code>sudo /usr/local/lib/rivetit/deploy/keys.sh --app-dir=<?php echo nullable_htmlentities(dirname(__DIR__)); ?><?php echo $kp_status['path'] === '/etc/rivetit/keys.json' ? '' : ' --keyfile=' . nullable_htmlentities((string) $kp_status['path']); ?> add-key</code> (or <code>set-active</code>, <code>retire</code>). The rewrap works from here.</span>
             <?php } ?>
         </form>
     </div>

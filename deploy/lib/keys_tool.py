@@ -26,9 +26,9 @@ def args():
         else:
             rest.append(x)
     cmd = rest[0] if rest else ''
-    want = {'status': 0, 'generate': 0, 'add-key': 0, 'set-active': 1, 'retire': 1}
+    want = {'status': 0, 'generate': 0, 'add-key': 0, 'set-active': 1, 'retire': 1, 'secure-folder': 0}
     if cmd not in want or len(rest) != 1 + want[cmd]:
-        raise Stop('Commands: status, generate [--fresh], add-key [--no-activate], set-active <kid>, retire <kid> [--force]. See --help.')
+        raise Stop('Commands: status, generate [--fresh], add-key [--no-activate], set-active <kid>, retire <kid> [--force], secure-folder. See --help.')
     a['cmd'], a['kid'] = cmd, (rest[1] if len(rest) > 1 else None)
     a['root'] = os.geteuid() == 0
     return a
@@ -133,15 +133,76 @@ def folder_of(a):
         while True:
             s = os.stat(p)
             if s.st_uid != 0 or (s.st_mode & 0o022 and not (s.st_mode & stat.S_ISVTX)):
-                raise Stop('%s can be changed by an account other than root, so the key file cannot be written safely. As root:\n'
-                           '  chown root:root %s && chmod 755 %s\n'
-                           '  chown root:%s %s && chmod 640 %s      (if the key file exists)\n'
-                           'The key panel in the app then shows the keys but cannot change them; use this tool.'
-                           % (p, p, p, a['web-user'], path, path))
+                extra = '' if path == '/etc/rivetit/keys.json' else ' --keyfile=%s' % path
+                how = ('Run this first:\n  sudo %s/keys.sh --app-dir=%s%s secure-folder\n'
+                       'The key panel in the app then shows the keys but cannot change them; use this tool for that.'
+                       % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), a['app-dir'], extra)
+                       if p == os.path.realpath(folder) else 'Keep the key file in a folder under /etc.')
+                raise Stop('%s can be changed by an account other than root, so the key file cannot be written safely. %s' % (p, how))
             if p == '/':
                 break
             p = os.path.dirname(p)
     return folder
+
+
+SHARED = ('/', '/etc', '/tmp', '/var', '/var/tmp', '/var/www', '/var/lib', '/home', '/root', '/srv', '/opt', '/usr', '/usr/local')
+
+
+def secure_folder(a):
+    """Make the key file's folder root's alone. Nothing that already has a name there is changed or followed: the folder is locked through its
+    own handle first, then the key file is written anew (a new file, root's) from its checked contents and renamed into place."""
+    path = a['keyfile']
+    if not os.path.isabs(path) or os.path.islink(path):
+        raise Stop('--keyfile must be an absolute path to a file, not a link.')
+    folder = os.path.realpath(os.path.dirname(path))
+    app = os.path.realpath(a['app-dir'])
+    if not os.path.isdir(folder) or folder in SHARED or folder == app or folder.startswith(app + os.sep) or os.stat(folder).st_mode & stat.S_ISVTX:
+        raise Stop('%s is not a folder of the key file alone; keep the key file in a folder under /etc. Nothing was changed.' % folder)
+    path = os.path.join(folder, os.path.basename(path))
+    me = os.geteuid()
+    web = pwd.getpwnam(a['web-user']) if a['root'] else None
+    if a['root']:
+        p = os.path.dirname(folder)
+        while True:
+            s = os.stat(p)
+            if s.st_uid != 0 or s.st_mode & 0o022:
+                raise Stop('%s above the key folder can be changed by an account other than root; keep the key file in a folder under /etc.' % p)
+            if p == '/':
+                break
+            p = os.path.dirname(p)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if a['root']:
+            os.fchown(fd, 0, 0)
+        os.fchmod(fd, 0o755)
+    finally:
+        os.close(fd)
+    lockfile = os.path.join(folder, '.keys.lock')
+    if os.path.lexists(lockfile):
+        s = os.lstat(lockfile)
+        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid != me:
+            os.unlink(lockfile)
+    lock = os.open(lockfile, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Stop('Another key change is running.')
+    print('%s now belongs to root alone.' % folder)
+    if os.path.lexists(path):
+        s = os.lstat(path)
+        allowed = {me, web.pw_uid} if web else {me}
+        if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or s.st_uid not in allowed:
+            raise Stop('%s is not a plain key file (a link, a second name or another owner), so it was left as it is. Check it, and put the key file '
+                       'there from your copy off the server.' % path)
+        data = read_file(path)
+        parse(data)
+        print('The file as it was is kept in %s' % keep_old(a, data))
+        put(path, data, 0o640, web.pw_gid if web else None)
+        print('%s was written anew (root, readable by the web server), with the same keys.' % path)
+        status(a, data)
+    others = sorted(n for n in os.listdir(folder) if os.lstat(os.path.join(folder, n)).st_uid != me)
+    if others:
+        print('Also in %s and not owned by root, left as they are (check them): %s' % (folder, ', '.join(repr(n) for n in others)))
 
 
 def check(a, keyfile=None):
@@ -260,6 +321,9 @@ def run():
         if not os.path.exists(path):
             raise Stop('There is no key file at %s.' % path)
         status(a, read_file(path))
+        return
+    if a['cmd'] == 'secure-folder':
+        secure_folder(a)
         return
     folder = folder_of(a)
     gid = None

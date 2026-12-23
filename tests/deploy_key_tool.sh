@@ -57,4 +57,15 @@ keys set-active k1 && keys retire "$new" && [[ "$(kids)" == "k1 k1" && "$(entry 
 for i in 1 2 3 4 5 6; do keys add-key; done; [[ "$(ls "$T/bak" | wc -l)" -eq 5 ]] && ok "the newest 5 copies are kept" || bad "copies: $(ls "$T/bak" | wc -l)"
 printf '{"version":1,"active":"x","keys":{"x":"%064d"}}' 0 > "$T/kf/keys.json"; cp "$T/kf/keys.json" "$T/before.json"
 keys add-key; [[ $? -ne 0 ]] && unchanged && ok "an unusable key file is refused" || bad "bad file accepted"
+# secure-folder: the key file is written anew; nothing else that has a name there is changed or followed
+mkdir -p "$T/sf"; skf="$T/sf/keys.json"
+sf() { PATH="$T/bin:$PATH" RIVETIT_KEYS_TEST=1 bash deploy/keys.sh --app-dir="$T/app" --keyfile="$skf" --backup-dir="$T/bak" secure-folder >"$T/out" 2>&1; }
+python3 -c 'import json,secrets,sys; json.dump({"version":1,"active":"k1","keys":{"k1":{"key":secrets.token_hex(32)}}},open(sys.argv[1],"w"))' "$skf"
+cp "$skf" "$T/sf.before"; chmod 666 "$skf"; chmod 777 "$T/sf"; ino="$(stat -c %i "$skf")"
+sf && [[ "$(stat -c %a "$T/sf") $(stat -c %a "$skf")" == "755 640" && "$(stat -c %i "$skf")" != "$ino" ]] && cmp -s "$skf" "$T/sf.before" && ok "secure-folder: folder 755, a new file 640 with the same keys" || bad "secure-folder"
+echo precious > "$T/target"; chmod 600 "$T/target"; rm "$skf"; ln -s "$T/target" "$skf"; sf; rc=$?
+[[ $rc -ne 0 && -L "$skf" && "$(stat -c %a "$T/target") $(cat "$T/target")" == "600 precious" ]] && ok "a link in the key file's place is not followed" || bad "link rc=$rc"
+rm "$skf"; cp "$T/sf.before" "$T/target"; ln "$T/target" "$skf"; sf; rc=$?
+[[ $rc -ne 0 && "$(stat -c '%a %h' "$T/target")" == "600 2" ]] && ok "a second name of another file is left alone" || bad "hard link rc=$rc"
+rm "$skf" "$T/sf/.keys.lock"; ln -s "$T/target" "$T/sf/.keys.lock"; sf && [[ ! -L "$T/sf/.keys.lock" && "$(stat -c %a "$T/target")" == 600 ]] && ok "a planted lock name is replaced, not followed" || bad "lock name"
 exit $fail

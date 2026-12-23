@@ -39,7 +39,7 @@ Rolling back after step 2: set `$config_crypto_v3_settings = false;` in `config.
 
 * Root-owned code computes the new file. The app is only asked, as the web server's user, which stored secrets it can open, before and after, with the file and with a copy of it. If something it could open no longer opens, the previous file is put back.
 * Before each change the old file is copied to `/var/backups/rivetit/keys/` (root only, the newest 5 are kept) and the path is shown. These copies hold key material.
-* The key file's folder must belong to root and be writable by no one else; the tool says what to run if it is not. The key panel then shows the keys but cannot change them.
+* The key file's folder must belong to root and be writable by no one else. If it is not, run `keys.sh ... secure-folder` once: it locks the folder and writes the key file anew with the same keys, without changing or following anything else in it. The key panel then shows the keys, hides its change buttons and shows the server command instead. A fresh install already has the folder this way.
 * If several sites on the server share one key file, only the site named with `--app-dir` is checked. Check each before retiring a key.
 
 ## Credential vault v3 (flag off by default)

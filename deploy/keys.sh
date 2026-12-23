@@ -28,6 +28,7 @@ fi
 #     add-key [--no-activate]    add a new random key and make it the active one
 #     set-active <kid>           choose the key new values are sealed with
 #     retire <kid> [--force]     remove a key that is not active and that no stored value uses
+#     secure-folder              make the key file's folder root's alone, when the web server can write it
 #   --keyfile=<path>             another key file than /etc/rivetit/keys.json
 #
 # The app is only asked, as the web user, which stored secrets it can open. Before each change the old file is copied to
