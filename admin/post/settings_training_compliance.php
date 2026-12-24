@@ -126,7 +126,7 @@ if ($tc_action === 'training_odoo_link_check') {
                 'ok' => $tc_res['ok'], 'mismatch' => $tc_res['mismatch'], 'missing' => $tc_res['missing'], 'repointed' => $tc_res['repointed'],
                 'new' => $tc_res['new'], 'accepted_now' => $tc_res['accepted_now'],
             ]);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         error_log('Training compliance: audit failed: ' . $e->getMessage());
     }
 

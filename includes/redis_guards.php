@@ -1287,7 +1287,7 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
             $GLOBALS['session_user_id'] = $keepId;
             $GLOBALS['session_ip'] = $keepIp;
         }
-    } catch (\Throwable $e) { /* the refusal itself is unaffected */ }
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) { /* the refusal itself is unaffected */ }
 }
 
 /**
@@ -1711,7 +1711,7 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
         if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed'] && !rivetAuditRecent($db, 'auth.api_signin_ceiling', $uid > 0 ? (string) $uid : null, $note, 300)) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
             try {
                 \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
-            } catch (\Throwable $e) { /* the log row above is the record */ }
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) { /* the log row above is the record */ }
             // IT-RT9: ONE bell notice per 10 minutes for the whole install (it was one per targeted account and window, to every agent, naming the e-mail: N accounts x A
             // agents rows every 5 minutes), to administrators only; the accounts are in the audit events above
             if (function_exists('appNotify') && rivetRateLimit('apisignin-alert', 1, 600, false, true)['allowed']) {

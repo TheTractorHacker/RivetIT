@@ -709,6 +709,12 @@ function rivetSecAgentsDeferred(array $ctx, array $clients): string
 
 // ---------------------------------------------------------------- Scan history
 
+/** A scan whose report was applied but did not say how many files it looked at (a scan through a running clamd never does): "not reported", never 0. */
+function rivetSecScanUncounted(array $x): bool
+{
+    return ($x['kind'] ?? '') === 'scan' && ($x['scanned_files'] ?? null) === null && ($x['infected_files'] ?? null) !== null;
+}
+
 function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get): string
 {
     $page = '/agent/security_scans.php';
@@ -726,7 +732,7 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         $x['_host'] = (string) ($names[(int) $x['device_id']]['hostname'] ?? '');
         // Core's summary is only the state word unless files were counted: show the reason for a failure, and nothing where there is nothing to add
         $summary = (string) ($x['summary'] ?? '');
-        $x['summary'] = ($why[(string) ($x['id'] ?? '')] ?? '') !== '' ? $why[(string) $x['id']] : (($x['scanned_files'] ?? null) !== null ? $summary : '');
+        $x['summary'] = ($why[(string) ($x['id'] ?? '')] ?? '') !== '' ? $why[(string) $x['id']] : (($x['scanned_files'] ?? null) !== null || rivetSecScanUncounted($x) ? $summary : '');
         if (($x['result'] ?? '') === 'apply_failed') {   // the computer answered, but what it found was lost: never shown as a success
             $x['state'] = 'apply_failed';
             $x['summary'] = 'Result could not be saved - scan again';
@@ -745,7 +751,9 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         'files' => ['label' => 'Files', 'sort' => static fn (array $x): string => (string) ($x['scanned_files'] ?? ''), 'cell' => static function (array $x): string {
             $inf = $x['infected_files'] ?? null;
 
-            return ($x['scanned_files'] ?? null) !== null ? (int) $x['scanned_files'] . ($inf ? ' <span class="text-danger">(' . (int) $inf . ' infected)</span>' : '') : '-';
+            $files = ($x['scanned_files'] ?? null) !== null ? (string) (int) $x['scanned_files'] : (rivetSecScanUncounted($x) ? 'not reported' : '-');
+
+            return $files . ($inf ? ' <span class="text-danger">(' . (int) $inf . ' infected)</span>' : '');
         }],
         'summary' => ['label' => 'Details', 'class' => 'secx-wrap small', 'cell' => static fn (array $x): string => rmmH(mb_substr((string) ($x['summary'] ?? ''), 0, 200))],
     ];
@@ -763,7 +771,7 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
             'Requested by' => rmmH(ucfirst((string) ($x['source'] ?? ''))),
             'Started' => !empty($x['started_at']) ? rmmxWhen($x['started_at']) : '',
             'Finished' => !empty($x['finished_at']) ? rmmxWhen($x['finished_at']) : '',
-            'Files scanned' => ($x['scanned_files'] ?? null) !== null ? (string) (int) $x['scanned_files'] : '',
+            'Files scanned' => ($x['scanned_files'] ?? null) !== null ? (string) (int) $x['scanned_files'] : (rivetSecScanUncounted($x) ? 'not reported' : ''),
             'Infected files' => ($x['infected_files'] ?? null) !== null ? (string) (int) $x['infected_files'] : '',
             'Details' => rmmH((string) ($x['summary'] ?? '')),
         ]),

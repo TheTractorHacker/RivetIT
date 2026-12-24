@@ -297,6 +297,7 @@ table rmm_device_apps
 table rmm_device_checkset
 table rmm_device_parents
 table rmm_device_software
+table rmm_device_starts
 table rmm_device_state
 table rmm_device_tags
 table rmm_escalation_policies
@@ -348,6 +349,7 @@ table rmm_policy_versions
 table rmm_remote_sessions
 table rmm_reporting_tokens
 table rmm_reporting_token_usage
+table rmm_scheduler_watch
 table rmm_schedules
 table rmm_schedule_runs
 table rmm_scripts
@@ -378,6 +380,7 @@ table saved_reports
 table security_alert_state
 table security_config_applied
 table security_config_approval
+table security_config_company_skip
 table security_config_deployment
 table security_config_deployment_device
 table security_config_drift
@@ -385,6 +388,7 @@ table security_config_editor
 table security_config_job
 table security_config_profile
 table security_config_revision
+table security_config_rollout
 table security_config_setting
 table security_device_state
 table security_finding
@@ -392,8 +396,12 @@ table security_integration
 table security_job_run
 table security_provider_health
 table security_settings
+table security_wazuh_agent_snapshot
 table security_wazuh_group_map
 table security_wazuh_link
+table security_wazuh_package
+table security_wazuh_package_state
+table security_wazuh_slow_origin
 table security_wazuh_suggestion
 table security_wazuh_sync_state
 table services
@@ -657,4 +665,9 @@ migration 0075_wazuh_connection_hardening
 migration 0076_clamav_finding_detail
 migration 0077_clamav_apply_attempts
 migration 0078_clamav_apply_claims
+migration 0079_config_rollouts
+migration 0080_wazuh_agent_snapshot
+migration 0081_wazuh_vulnerable_packages
+migration 0082_vuln_software_index
+migration 0083_rmm_schedule_at_start
 migration 0084_rmm_schedule_other_rmm

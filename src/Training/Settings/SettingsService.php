@@ -184,7 +184,7 @@ final class SettingsService
                     'head' => $result['head'],
                     'deep' => false,
                 ]);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 \logApp('Training', 'error', 'Could not write the ledger-break audit event: ' . $e->getMessage());
             }
         }
@@ -295,7 +295,7 @@ final class SettingsService
             try {
                 \ITFlow\Audit\AuditService::record('training.settings_changed', $this->actorId, 'settings', 1, 'update',
                     "{$this->actorName} changed Training compliance settings", ['changed' => $changed]);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training compliance: audit failed: ' . $e->getMessage());
             }
         }

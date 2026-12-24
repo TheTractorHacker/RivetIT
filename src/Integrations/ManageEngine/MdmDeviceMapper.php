@@ -403,7 +403,7 @@ final class MdmDeviceMapper
         try {
             \ITFlow\Audit\AuditService::record('asset.created_from_mdm', $this->triggeredBy > 0 ? $this->triggeredBy : null, 'asset', $assetId, 'create',
                 'Asset created from a ManageEngine MDM device', ['client_id' => $clientId, 'mdm_device_id' => $d['mdm_device_id']]);
-        } catch (\Throwable) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable) {
             // auditing never stops the sync
         }
     }

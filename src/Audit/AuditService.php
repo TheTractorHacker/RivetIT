@@ -68,6 +68,9 @@ class AuditService
         if ($summary !== null) {
             $summary = function_exists('logOneLine') ? logOneLine($summary) : (string) preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', (string) preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', mb_scrub($summary, 'UTF-8')));
         }
+        // The seal below and the event fan-out run on the caller's connection and keep their errors to themselves: note whether a transaction is open.
+        $db = $this->core !== null ? new MysqliDatabaseAdapter($this->mysqli) : null;
+        $inTransaction = $db?->inTransaction() === true;
         // Hash chain (src/Audit/AuditChain.php): the insert and the sealing of the new row happen under one lock so rows are sealed in id order.
         $chain = self::chainFor($this->mysqli);
         $locked = false;
@@ -96,6 +99,9 @@ class AuditService
             if ($locked) {
                 try { $chain?->unlock(); } catch (\Throwable $e) { /* the lock ends with the connection */ }
             }
+        }
+        if ($inTransaction && $db->inTransaction() !== true) {
+            throw new \RivetCore\Database\TransactionLostException('The database ended the transaction while the audit entry was processed.', 1213);
         }
     }
 

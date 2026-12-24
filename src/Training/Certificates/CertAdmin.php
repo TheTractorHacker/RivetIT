@@ -260,7 +260,7 @@ final class CertAdmin
             if (class_exists(\ITFlow\Audit\AuditService::class)) {
                 \ITFlow\Audit\AuditService::record('training.automation_saved', $userId, 'training_automation', 1, 'cert', $name . ' ' . $what, $meta);
             }
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training CertAdmin log: ' . get_class($e));
         }
     }

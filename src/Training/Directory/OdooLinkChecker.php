@@ -304,7 +304,7 @@ final class OdooLinkChecker
             (new AuditService($this->db))->log('training.odoo_target_accepted', $userId > 0 ? $userId : null, 'odoo_integration',
                 (int) $this->row['odoo_integration_id'], 'accept', mb_substr('Accepted Odoo target ' . OdooTarget::describe($this->row) . ' automatically: ' . $reason, 0, 500),
                 ['from' => $from, 'to' => $to, 'reason' => $reason, 'automatic' => true]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }
@@ -313,7 +313,7 @@ final class OdooLinkChecker
     {
         try {
             (new AuditService($this->db))->log('training.odoo_link_changed', $userId > 0 ? $userId : null, 'contact', $contactId, $action, mb_substr($summary, 0, 500), $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }

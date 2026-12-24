@@ -257,7 +257,10 @@ function rivetSecJobReason(array $job): string
             foreach (['error', 'detail', 'message', 'reason'] as $k) {
                 $v = is_array($json[$k] ?? null) ? ($json[$k]['message'] ?? $json[$k]['detail'] ?? null) : ($json[$k] ?? null);
                 if (is_string($v) && trim($v) !== '') {
-                    return mb_substr(trim($v), 0, 160);
+                    // ClamAV agents send a code and a sentence ({"error": "restore_incomplete", "message": "..."}): the sentence says what to do
+                    $said = is_string($json['message'] ?? null) ? trim($json['message']) : '';
+
+                    return preg_match('/^[a-z0-9]+(_[a-z0-9]+)+$/D', trim($v)) === 1 && $said !== '' ? mb_substr($said, 0, 300) : mb_substr(trim($v), 0, 160);
                 }
             }
 

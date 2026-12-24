@@ -14,10 +14,30 @@ use RivetCore\Database\ExecutionResult;
  */
 final class MysqliDatabaseAdapter implements DatabaseInterface
 {
-    private int $depth = 0;
+    /** @var \WeakMap<\mysqli,true>|null connections with a transaction opened by transaction(), shared by every adapter */
+    private static ?\WeakMap $open = null;
 
     public function __construct(private \mysqli $mysqli)
     {
+    }
+
+    /**
+     * Whether a transaction is open on the connection, however it was opened (another adapter object, or directly on mysqli). null: cannot tell.
+     */
+    public function inTransaction(): ?bool
+    {
+        if (isset(self::$open[$this->mysqli])) {
+            return true;
+        }
+        // MariaDB's own answer (RivetIT needs MariaDB): a question that changes nothing, so a read only session stays read only
+        try {
+            $res = $this->mysqli->query('SELECT @@in_transaction');
+        } catch (\mysqli_sql_exception) {
+            return null;
+        }
+        $row = $res instanceof \mysqli_result ? $res->fetch_row() : null;
+
+        return $row === null ? null : (int) $row[0] !== 0;
     }
 
     /** The connection this adapter runs on, for edition code that must write on the same one (same transaction). */
@@ -49,13 +69,14 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
 
     public function transaction(callable $callback): mixed
     {
-        if ($this->depth > 0) {
-            // Nested call joins the outer transaction; no savepoints.
+        if ($this->inTransaction() === true) {
+            // Nested call joins the outer transaction; no savepoints. A BEGIN here would commit what the caller has written.
             return $callback();
         }
 
+        self::$open ??= new \WeakMap();
         $this->guard(fn () => $this->mysqli->begin_transaction());
-        $this->depth = 1;
+        self::$open[$this->mysqli] = true;
         try {
             $value = $callback();
             $this->guard(fn () => $this->mysqli->commit());
@@ -69,7 +90,7 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
             }
             throw $e;
         } finally {
-            $this->depth = 0;
+            unset(self::$open[$this->mysqli]);
         }
     }
 

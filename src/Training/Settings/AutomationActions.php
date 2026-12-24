@@ -158,7 +158,7 @@ final class AutomationActions
         if (function_exists('logAction')) {
             try {
                 \logAction('Training', $changes ? 'Edit' : 'Run', "$name: Training automation $action ($label, $page): $type");
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training automation: logAction failed: ' . $e->getMessage());
             }
         }
@@ -166,7 +166,7 @@ final class AutomationActions
             try {
                 \ITFlow\Audit\AuditService::record('training.automation_saved', $userId > 0 ? $userId : null, 'training_automation', 1, $group,
                     "$name changed Training automation: $label", ['action' => $action, 'page' => $adminPage ? 'admin' : 'agent', 'result' => $type]);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training automation: audit failed: ' . $e->getMessage());
             }
         }

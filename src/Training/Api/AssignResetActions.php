@@ -95,7 +95,7 @@ final class AssignResetActions
     {
         try {
             (new AuditService($c->db))->log($event, $c->userId, 'training_assignment', $id, $action, mb_substr($summary, 0, 500), $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }

@@ -26,7 +26,7 @@ $revoked = mysqli_affected_rows($mysqli) > 0;
 if ($revoked) {
     try {
         \ITFlow\Audit\AuditService::record('api_token.revoke', intval($session_user_id) ?: null, 'api_token', $token_id, 'revoke', 'Revoked one of their own API tokens', ['token_id' => $token_id]);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         // auditing never breaks the action
     }
 }

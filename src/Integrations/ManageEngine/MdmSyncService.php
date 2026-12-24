@@ -103,7 +103,7 @@ final class MdmSyncService
     {
         try {
             \ITFlow\Audit\AuditService::record('integration.manageengine_mdm.sync', $userId > 0 ? $userId : null, 'manageengine_mdm_integration', $integrationId, $outcome, $detail);
-        } catch (\Throwable) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable) {
             // auditing never fails a sync
         }
     }

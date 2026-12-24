@@ -62,7 +62,7 @@ final class MdmStale
             $out['retired']++;
             try {
                 $audit->log('asset.auto_retire', null, 'asset', $c['asset_id'], 'retire', "Retired asset {$c['asset_name']}: its MDM device has not been seen since {$c['last_seen']}", ['client_id' => $c['client_id'], 'stale_days' => $days, 'source' => 'manageengine_mdm']);
-            } catch (\Throwable) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable) {
             }
         }
         if ($out['retired'] > 0 && function_exists('appNotify')) {
