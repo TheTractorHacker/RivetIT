@@ -97,7 +97,9 @@ _pr_check_keyring() {
     [[ "${n}" -gt 0 ]]
 }
 
-# php_repo_add_sury CODENAME: adds packages.sury.org with its keyring package, whose signing key is checked BEFORE the package is installed.
+# php_repo_add_sury CODENAME: adds packages.sury.org with its keyring package. Before installing it, the key files it ships are checked to
+# hold the expected signing key and no other. That check says nothing about the rest of the package: dpkg -i runs its scripts as root, so
+# the trust is HTTPS to packages.sury.org.
 # Needs curl, ca-certificates and gpg. A source for it that is already there is left alone, so running this again changes nothing.
 php_repo_add_sury() {
     local codename="$1" r list

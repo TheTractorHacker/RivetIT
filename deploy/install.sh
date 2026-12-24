@@ -652,8 +652,8 @@ install_packages() {
         announce "Adding ${SURY_PHP_URI} to provide PHP ${PHP_VERSION} (Ubuntu 24.04's own PHP is 8.3). It also carries newer builds of some system libraries; installing PHP upgrades the ones it needs."
         apt_install_if_missing ca-certificates curl gpg
         php_repo_add_sury "${OS_CODENAME}"
-        apt-get update -qq
-        if ! ( apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1 || die "apt still does not offer php${PHP_VERSION}-fpm (is packages.sury.org reachable?)."
+        if ! ( apt-get update -qq || die "apt-get update failed with the new source."
+               apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1 || die "apt still does not offer php${PHP_VERSION}-fpm (is packages.sury.org reachable?)."
                check_packages "${base[@]}" "${REQUIRED_PHP_PACKAGES[@]}" ); then
             php_repo_remove_added
             apt-get update -qq || true

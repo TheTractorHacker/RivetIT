@@ -148,6 +148,18 @@ STUB
 out="$(run_install noble)"; is "a removal after adding the source stops" "$?" 1
 is "and the source is taken back" "$([[ -e "${src}" ]] && echo yes || echo no)" no
 is "nothing from it was installed" "$(grep -c 'install -y --no-remove .*php' "${CALLS}")" 0
+system
+cat > "${d}/bin/apt-get" <<'STUB'
+#!/usr/bin/env bash
+echo "apt-get $*" >> "${CALLS}"
+# the index refresh fails once the new repository is there
+[[ "$1" != update || ! -e "${PHP_REPO_ROOT}/etc/apt/sources.list.d/php.sources" ]] || exit 100
+exit 0
+STUB
+out="$(run_install noble)"; is "a failed apt-get update after adding the source stops" "$?" 1
+has "saying so" "${out}" "apt-get update failed with the new source"
+is "and the source is taken back" "$([[ -e "${src}" ]] && echo yes || echo no)" no
+has "with the keyring package" "$(cat "${CALLS}")" "dpkg --purge debsuryorg-archive-keyring"
 is "install.sh no longer adds the PPA" "$(grep -c 'add-apt-repository -y ppa:' "${repo}/deploy/install.sh")" 0
 
 exit "${fail}"
