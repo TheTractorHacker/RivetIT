@@ -36,9 +36,33 @@ unlink($lock); file_put_contents($lock, ''); touch($lock, time() - 3600);
 $ok(releaseRemoveIndexLock($dir, $empty) && !file_exists($lock), 'an old empty lock with no git running is removed');
 
 $held = fopen("$dir/.git/rivetit-update.lock", 'c'); flock($held, LOCK_EX);
+file_put_contents($lock, ''); touch($lock, time() - 3600);
+$ok(!releaseRemoveIndexLock($dir, $empty) && is_file($lock), 'the leftover lock stays while an update holds the update lock');
+unlink($lock);
 $ran = false;
 $r = releaseApplyUpdate($dir, 'beta', false, function () use (&$ran) { $ran = true; return ['ok' => true, 'message' => '']; });
 $ok($r['ok'] === false && str_contains($r['message'], 'already running') && !$ran, 'a second update does nothing while one runs');
 fclose($held);
+
+// a lock file that cannot be opened must never mean "go on" (a folder in its place fails for every user, root too)
+unlink("$dir/.git/rivetit-update.lock"); mkdir("$dir/.git/rivetit-update.lock");
+$ran = false;
+$r = releaseApplyUpdate($dir, 'beta', true, function () use (&$ran) { $ran = true; return ['ok' => true, 'message' => '']; });
+$ok($r['ok'] === false && !empty($r['refused']) && str_contains($r['message'], 'could not be opened') && !$ran, 'an update is refused when its lock file cannot be opened');
+file_put_contents($lock, ''); touch($lock, time() - 3600);
+$ok(!releaseRemoveIndexLock($dir, $empty) && is_file($lock), 'and so is removing the leftover lock');
+
+// hidepid: process 1 cannot be read, so the processes that are visible say nothing about the others
+$hidden = sys_get_temp_dir() . '/proc-' . bin2hex(random_bytes(4));
+mkdir("$hidden/42", 0700, true); file_put_contents("$hidden/42/comm", "php-fpm\n");
+$ok(releaseGitRunning($hidden) === null && releaseIndexLock($dir, $hidden)['removable'] === false, 'with other users\' processes hidden, "no git running" is not believed');
+file_put_contents("$hidden/42/comm", "git\n");
+$ok(releaseGitRunning($hidden) === true, 'a git that is visible still counts');
+shell_exec('rm -rf ' . escapeshellarg($hidden));
+
+$ok(htmlspecialchars(mb_substr(str_repeat('a', 399) . 'é and more', 0, 400), ENT_QUOTES | ENT_SUBSTITUTE) !== ''
+    && htmlspecialchars("bad \xC3 byte", ENT_QUOTES | ENT_SUBSTITUTE) !== '', 'a cut or odd byte does not empty the message');
+$handler = (string) file_get_contents(__DIR__ . '/../admin/post/update.php');
+$ok(!preg_match('/ENT_QUOTES\)/', $handler) && !preg_match('/(?<![a-z_])substr\(\$update\[/', $handler), 'the update page cuts and escapes its messages safely');
 shell_exec('rm -rf ' . escapeshellarg($dir) . ' ' . escapeshellarg($empty));
 exit($fails === 0 ? 0 : 1);

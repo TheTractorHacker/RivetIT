@@ -40,13 +40,13 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
         if (empty($result['restorable'])) {
             // IT-RT13: the pre-update backup is the way back; one the restore tools would refuse is not a safety net (BackupStatus recorded the run as failed)
             logApp('Backup', 'error', 'Pre-update backup ' . $result['name'] . ' would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
-            return 'The backup was written, but its database dump would be refused when you restore it (' . htmlspecialchars(substr((string) ($result['restorable_reason'] ?? ''), 0, 300), ENT_QUOTES) . '), so the update was not run. Fix that object and back up again, or turn off "Back up first" to update without a restorable backup.';
+            return 'The backup was written, but its database dump would be refused when you restore it (' . htmlspecialchars(mb_substr((string) ($result['restorable_reason'] ?? ''), 0, 300), ENT_QUOTES | ENT_SUBSTITUTE) . '), so the update was not run. Fix that object and back up again, or turn off "Back up first" to update without a restorable backup.';
         }
         logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server before an update");
         backup_upload_to_s3($result['path'], $result['name']);
     } catch (\Throwable $e) {
         logApp('Backup', 'error', 'Pre-update backup failed: ' . $e->getMessage());
-        return 'The backup failed (' . htmlspecialchars(strtok($e->getMessage(), "\n"), ENT_QUOTES) . '), so the update was not run. Fix the problem, or turn off "Back up first" to update without a backup.';
+        return 'The backup failed (' . htmlspecialchars(strtok($e->getMessage(), "\n"), ENT_QUOTES | ENT_SUBSTITUTE) . '), so the update was not run. Fix the problem, or turn off "Back up first" to update without a backup.';
     }
 
     return null;
@@ -64,7 +64,7 @@ if (isset($_GET['remove_git_lock'])) {
         logAction('App', 'Update', "$session_name removed a leftover git lock file");
         flash_alert('The leftover lock file was removed. Run the update again.');
     } else {
-        flash_alert('Nothing was removed: there is no leftover lock file, or something may still be using it.', 'warning');
+        flash_alert('Nothing was removed: there is no leftover lock file, an update is running, or something may still be using it.', 'warning');
     }
     redirect();
 
@@ -85,12 +85,15 @@ if (isset($_POST['save_release_channel'])) {
     }
     $old_channel = releaseChannelConfigured($mysqli, dirname(__DIR__, 2));
     if ($new_channel !== $old_channel) {
-        if (releaseGitRepoGuard(dirname(__DIR__, 2)) === null) {
-            exec("timeout 15 " . releaseGitCmdIn(dirname(__DIR__, 2)) . " " . releaseGitFetchArgs() . " 2>&1");
+        ignore_user_abort(true);
+        @set_time_limit(0);
+        if (releaseGitRepoGuard(dirname(__DIR__, 2)) === null && ($fetch_problem = releaseFetch(dirname(__DIR__, 2))) !== null) {
+            flash_alert(htmlspecialchars($fetch_problem, ENT_QUOTES | ENT_SUBSTITUTE), 'error');
+            redirect();
         }
         $status = releaseChannelStatus(dirname(__DIR__, 2), $new_channel);
         if (!$status['ref_exists'] || !$status['can_switch']) {
-            flash_alert(htmlspecialchars($status['reason'], ENT_QUOTES), 'error');
+            flash_alert(htmlspecialchars($status['reason'], ENT_QUOTES | ENT_SUBSTITUTE), 'error');
             redirect();
         }
     }
@@ -102,7 +105,7 @@ if (isset($_POST['save_release_channel'])) {
     }
     mysqli_query($mysqli, "UPDATE settings SET config_release_channel = '" . mysqli_real_escape_string($mysqli, $new_channel) . "' WHERE company_id = 1");
     logAction('App', 'Update', "$session_name set the release channel to $new_channel (was $old_channel)");
-    flash_alert('Release channel set to <strong>' . htmlspecialchars(releaseChannels()[$new_channel]['label'], ENT_QUOTES) . '</strong>.' . ($new_channel !== $old_channel ? ' Run <strong>Update App</strong> to move this server onto it.' : ''));
+    flash_alert('Release channel set to <strong>' . htmlspecialchars(releaseChannels()[$new_channel]['label'], ENT_QUOTES | ENT_SUBSTITUTE) . '</strong>.' . ($new_channel !== $old_channel ? ' Run <strong>Update App</strong> to move this server onto it.' : ''));
     redirect();
 
 }
@@ -117,8 +120,8 @@ if (isset($_GET['update'])) {
     // update itself; the Checks panel on the Update page shows the same results.
     require_once __DIR__ . '/../../includes/update_checks.php';
     foreach (updateChecks(dirname(__DIR__, 2)) as $update_check) {
-        if ($update_check['status'] === 'fail' && in_array($update_check['id'], ['exec', 'git', 'repo', 'gitwrite', 'treewrite'], true)) {
-            flash_alert('The update did not run: ' . htmlspecialchars($update_check['detail'] . ' ' . $update_check['fix'], ENT_QUOTES), 'error');
+        if ($update_check['status'] === 'fail' && in_array($update_check['id'], ['exec', 'git', 'repo', 'gitwrite', 'treewrite', 'slow'], true)) {
+            flash_alert('The update did not run: ' . htmlspecialchars($update_check['detail'] . ' ' . $update_check['fix'], ENT_QUOTES | ENT_SUBSTITUTE), 'error');
             redirect();
         }
     }
@@ -138,7 +141,7 @@ if (isset($_GET['update'])) {
 
     require_once __DIR__ . '/../../includes/db_privileges.php';
     if (($db_problem = dbPrivilegeProblem($mysqli)) !== '') {
-        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES) . '</pre>', 'error');
+        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES | ENT_SUBSTITUTE) . '</pre>', 'error');
         redirect();
     }
 
@@ -167,7 +170,7 @@ if (isset($_GET['update'])) {
     }
 
     if (!$update['ok']) {
-        logApp('Update', 'error', 'Update failed: ' . substr($update['message'] . ($update['git_message'] !== '' ? "\n" . $update['git_message'] : ''), 0, 2000));
+        logApp('Update', 'error', 'Update failed: ' . mb_substr($update['message'] . ($update['git_message'] !== '' ? "\n" . $update['git_message'] : ''), 0, 2000));
         if (str_contains($update['message'], 'index.lock')) {
             $advice = ' Git was stopped earlier, or is still working, and its lock file is in the way. Nothing was updated. Look at this page again in a few minutes: it then offers to remove the leftover file.';
         } elseif (stripos($update['message'], 'local changes') !== false || stripos($update['message'], 'would be overwritten') !== false) {
@@ -177,17 +180,25 @@ if (isset($_GET['update'])) {
         } else {
             $advice = '';
         }
-        flash_alert('The update did not run: ' . htmlspecialchars(substr($update['message'], 0, 400), ENT_QUOTES) . $advice, 'error');
+        flash_alert('The update did not run: ' . htmlspecialchars(mb_substr($update['message'], 0, 400), ENT_QUOTES | ENT_SUBSTITUTE) . $advice, 'error');
         redirect();
     }
 
     logAction("App", "Update", "$session_name ran updates");
 
+    $restored = $update['restored'] ?? [];
+    $restored_note = '';
+    if ($restored !== []) {
+        logApp('Update', 'info', 'Restored to the released copy before updating: ' . mb_substr(implode(', ', $restored), 0, 900));
+        $restored_note = ' ' . count($restored) . ' changed file(s) under vendor/ were put back to the released copy first: '
+            . htmlspecialchars(implode(', ', array_slice($restored, 0, 5)), ENT_QUOTES | ENT_SUBSTITUTE) . (count($restored) > 5 ? ' and more (see the application log).' : '.');
+    }
+
     if ($composer_result['ok']) {
-        flash_alert("Update successful");
+        flash_alert('Update successful' . ($restored_note !== '' ? '.' . $restored_note : ''));
     } else {
         flash_alert('The code was updated, but the PHP packages could not be installed automatically ('
-            . htmlspecialchars($composer_result['message'], ENT_QUOTES)
+            . htmlspecialchars($composer_result['message'], ENT_QUOTES | ENT_SUBSTITUTE)
             . '). Run <code>composer install --no-dev</code> in the install folder (or use deploy/update.sh) before running Update Database.', 'warning');
     }
 
@@ -203,16 +214,20 @@ if (isset($_GET['update_db'])) {
 
     //validateAdminRole(); // Old function
 
+    // A slow server can outlast the web server's wait: finish the work anyway, never stop half way.
+    ignore_user_abort(true);
+    @set_time_limit(0);
+
     // Before the backup and any database step: the RivetCore on disk must be the one this code was built for.
     require_once __DIR__ . '/../../includes/composer_install.php';
     if (($core_problem = rivetit_core_version_problem(dirname(__DIR__, 2))) !== '') {
-        flash_alert('The database was not updated. ' . htmlspecialchars($core_problem, ENT_QUOTES), 'error');
+        flash_alert('The database was not updated. ' . htmlspecialchars($core_problem, ENT_QUOTES | ENT_SUBSTITUTE), 'error');
         redirect();
     }
 
     require_once __DIR__ . '/../../includes/db_privileges.php';
     if (($db_problem = updatePreflight($mysqli, dirname(__DIR__, 2), true)) !== '') {
-        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES) . '</pre>', 'error');
+        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES | ENT_SUBSTITUTE) . '</pre>', 'error');
         redirect();
     }
 
@@ -241,7 +256,7 @@ if (isset($_GET['update_db'])) {
         }
         logAction("Database", "Update", "$session_name: the database update stopped");
         error_log('Database update stopped: ' . $e->getMessage());
-        flash_alert('The database update stopped: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES) . ' Fix the cause and run it again.', 'error');
+        flash_alert('The database update stopped: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE) . ' Fix the cause and run it again.', 'error');
         redirect();
     }
 
@@ -258,10 +273,18 @@ if (isset($_GET['update_db'])) {
         $update_lock->release();
     }
 
-    logAction("Database", "Update", "$session_name updated the database structure" . ($core_migrations['applied'] !== [] ? ' and ran RivetCore migrations ' . implode(', ', $core_migrations['applied']) : ''));
+    // Nothing to apply usually means the app itself was not updated (a failed Update App): do not call that a successful update.
+    $nothing_to_do = $core_migrations['ok'] && $core_migrations['applied'] === [] && version_compare((string) CURRENT_DATABASE_VERSION, (string) LATEST_DATABASE_VERSION, '>=');
+
+    if (!$nothing_to_do) {
+        logAction("Database", "Update", "$session_name updated the database structure" . ($core_migrations['applied'] !== [] ? ' and ran RivetCore migrations ' . implode(', ', $core_migrations['applied']) : ''));
+    }
 
     if (!$core_migrations['ok']) {
-        flash_alert('The database structure was updated, but ' . htmlspecialchars($core_migrations['message'], ENT_QUOTES), 'warning');
+        flash_alert('The database structure was updated, but ' . htmlspecialchars($core_migrations['message'], ENT_QUOTES | ENT_SUBSTITUTE), 'warning');
+    } elseif ($nothing_to_do) {
+        require_once __DIR__ . '/../../includes/app_version.php';
+        flash_alert('The database already matches the installed version ' . htmlspecialchars(APP_VERSION, ENT_QUOTES | ENT_SUBSTITUTE) . '. No database step was needed.', 'info');
     } else {
         flash_alert("Database structure update successful" . ($core_migrations['applied'] !== [] ? ' (' . count($core_migrations['applied']) . ' RivetCore migration' . (count($core_migrations['applied']) === 1 ? '' : 's') . ' applied)' : ''));
     }

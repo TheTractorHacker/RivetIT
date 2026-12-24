@@ -49,7 +49,7 @@ $clientName = [];
 foreach ($clients as $c) { $clientName[(int) $c['client_id']] = $c['client_name']; }
 // RivetPanel devices (link_state = 'panel') excluded - this page is RMM agent configuration/review, and a panel
 // device has no agent version/ring/checks to manage here (it has its own page, agent/panel_deploy.php).
-$devices = rivetRmmExcludePanelDevices($read->listDevices(['retired' => 'all'], null, 500, 0)['items']);
+$devices = rivetRmmAllDevices($read, ['retired' => 'all']);
 $pending = $read->pendingApprovals(null, 200);
 $tokens = $read->tokens(50);
 $attempts = $read->recentFailedAttempts(15);
@@ -1049,7 +1049,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
     </form>
     <div class="table-responsive"><table class="table table-sm table-striped align-middle mb-0">
         <thead><tr><th>Device</th><th>Status</th><th>Last check-in</th><th>Agent</th><th>Asset</th><th>Ring</th><th></th></tr></thead><tbody>
-        <?php foreach ($devShown as $d) {
+        <?php foreach (array_slice($devShown, 0, 500) as $d) {
             $gone = $d['revoked'] || $d['retired']; ?>
             <tr>
                 <td><a href="/agent/rmm_agent_device.php?device_id=<?= (int) $d['device_id'] ?>"><?= $h($d['hostname']) ?></a><div class="small text-muted">#<?= (int) $d['device_id'] ?>, <?= $h($clientName[(int) $d['client_id']] ?? '') ?></div></td>
@@ -1079,6 +1079,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
             </tr>
         <?php } if (!$devShown) { echo '<tr><td colspan="7" class="text-muted">' . ($devices ? 'No device matches.' : 'No device has enrolled yet.') . '</td></tr>'; } ?>
     </tbody></table></div>
+    <?php if (count($devShown) > 500) { ?><div class="small text-muted p-3 border-top">The first 500 of <?= count($devShown) ?> devices are listed. Filter by ring or agent version to narrow the list.</div><?php } ?>
 </div>
 
 <?php $eaTab('updates'); ?>

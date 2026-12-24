@@ -70,13 +70,53 @@
         var which = inner && inner.options[inner.selectedIndex] ? inner.options[inner.selectedIndex].text : '';
         return { type: type, text: word.toLowerCase() + (which ? ' "' + which + '"' : '') };
     }
+    // ---- the live number of computers for the chosen target, counted by the server (RivetCore's preview); Run waits for it
+    function reachFact(form) {
+        return form.scrReach ? [['Computers', form.scrReach]] : [];
+    }
+    function countReach(form) {
+        var line = form.querySelector('[data-scr-reach]');
+        var type = form.querySelector('[data-rmm-scope-type]');
+        if (!line || !type || !window.fetch) { return; }
+        var holder = form.querySelector('[data-rmm-scope-for="' + type.value + '"]');
+        var pick = holder ? holder.querySelector('select') : null;
+        var key = type.value + ':' + (pick ? pick.value : '');
+        if (key === form.scrReachKey) { return; }
+        form.scrReachKey = key;
+        form.scrReach = '';
+        var body = new URLSearchParams();
+        ['csrf_token', 'script_id'].forEach(function (n) { body.set(n, form.querySelector('input[name="' + n + '"]').value); });
+        body.set('action', 'preview_run');   // only the target is sent, never the parameters
+        body.set('tgt_type', type.value);
+        if (pick) { body.set('tgt_id_' + type.value, pick.value); }
+        var btn = form.querySelector('[data-scr-go]');
+        btn.disabled = true;
+        line.textContent = 'Counting computers...';
+        var stop = window.AbortController ? new AbortController() : null;
+        var timer = stop ? window.setTimeout(function () { stop.abort(); }, 15000) : null;
+        var done = function (words, note) {
+            window.clearTimeout(timer);
+            if (key !== form.scrReachKey) { return; }   // an older answer for another target
+            form.scrReach = words;
+            line.textContent = note;
+            btn.disabled = false;
+            refreshRun(form);
+        };
+        // getAttribute: the field named "action" hides form.action
+        fetch(form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' }, body: body, signal: stop ? stop.signal : undefined })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success) { done(d.message, 'This target now: ' + d.message + '.'); } else { done('', d.error || 'The computers could not be counted.'); }
+            })
+            .catch(function () { form.scrReachKey = null; done('', 'The computers could not be counted.'); });
+    }
     function refreshRun(form) {
         var btn = form.querySelector('[data-scr-go]');
         var destructive = form.getAttribute('data-destructive') === '1';
         var vSel = form.querySelector('#scr_run_version');
         var t = targetText(form);
         apply(btn, destructive || t.type !== 'device', sentence(form.getAttribute('data-script-name'), vSel ? vSel.value : '', t.text, destructive), destructive,
-            [['Script', form.getAttribute('data-script-name')], ['Version', 'v' + (vSel ? vSel.value : '')], ['Runs on', t.text.charAt(0).toUpperCase() + t.text.slice(1)]]);
+            [['Script', form.getAttribute('data-script-name')], ['Version', 'v' + (vSel ? vSel.value : '')], ['Runs on', t.text.charAt(0).toUpperCase() + t.text.slice(1)]].concat(reachFact(form)));
     }
     function refreshDevice(form) {
         var btn = form.querySelector('[data-scr-go]');
@@ -107,7 +147,7 @@
         }
     }, true);
     document.querySelectorAll('form[data-scr-run]').forEach(function (f) {
-        var go = function () { refreshRun(f); };
+        var go = function () { refreshRun(f); countReach(f); };
         f.addEventListener('change', go);
         go();
     });

@@ -5,6 +5,10 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Update App, safer:** the update is refused when its lock file cannot be opened, the leftover-lock button takes that lock too and does not trust "no git running" when the server hides other users' processes. A failed download stops the update (also a force update). Git checks may take 30 seconds and the download 270; a limit that is hit is reported as a slow server. All rewritten files under `vendor/` and `plugins/vendor/` are put back before the code changes. Update Database with nothing to apply says so instead of reporting a successful update. An error message can no longer come out empty.
+- **Endpoint agent:** the device list and its "N of M" count include more than 500 devices; the database update that switches off overwritten releases also clears the cached release list.
+- **Server tasks** no longer shows an empty command box when the server tools are not installed yet.
+- **Run a script:** the script page shows how many computers the chosen target reaches, and how many of them are managed by another RMM, also in the confirmation.
 - **Installer: checks the server's database and packages before changing anything.** `deploy/install.sh` stops on a server that has MySQL, or when a step would remove a package; an installed MariaDB keeps its version. `deploy/harden.sh` and `deploy/setup-build-host.sh` check their package steps the same way.
 - **Update one computer:** the computer's page has an "Agent updates" card for administrators: its update ring (Stable or Pilot) and "Update this computer to <version>", which sends the newest hosted version for its operating system and CPU to that computer alone. It updates at its next check-in; the computer does not restart. Both ask first and are audited. It replaces the "Push now" button in the agent update line.
 - **Agent device lists:** Agent fleet and Administration > Endpoint agent > Devices can be filtered by ring and agent version.

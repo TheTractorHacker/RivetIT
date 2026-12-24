@@ -448,6 +448,26 @@ function rivetRmmExcludePanelDevices(array $items): array
     return array_values(array_filter($items, static fn (array $d): bool => ($d['link_state'] ?? null) !== 'panel'));
 }
 
+/**
+ * Every device matching $filters, without RivetPanel ones. RivetCore returns at most 500 per call, so a count or filter made on one
+ * call is wrong on a larger fleet.
+ *
+ * @param object $read RivetCore's RmmReadModel
+ * @return list<array<string,mixed>>
+ */
+function rivetRmmAllDevices(object $read, array $filters = [], ?array $visibleClientIds = null): array
+{
+    $all = [];
+    $off = 0;
+    do {
+        $chunk = $read->listDevices($filters, $visibleClientIds, 500, $off);
+        $all = array_merge($all, rivetRmmExcludePanelDevices($chunk['items']));
+        $off += 500;
+    } while ($chunk['items'] !== [] && $off < $chunk['total']);
+
+    return $all;
+}
+
 
 /**
  * An asset changed department (client) outside RivetCore's own transfer: the RMM device behind it must follow, or its jobs, open alerts and (with the

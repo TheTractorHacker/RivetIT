@@ -11,6 +11,14 @@
  * older than the code already running is refused, because the database may already be newer than that code can read.
  */
 
+// How long the update waits for git. A check only reads the local repository; a fetch may be large on a small server, and has to
+// answer before the web server gives up on the page (300 seconds). The step that changes files has no limit.
+if (!defined('UPDATE_CHECK_GIT_SECONDS')) {
+    define('UPDATE_CHECK_GIT_SECONDS', 30);
+}
+if (!defined('UPDATE_FETCH_SECONDS')) {
+    define('UPDATE_FETCH_SECONDS', 270);
+}
 if (!defined('RELEASE_REMOTE')) {
     define('RELEASE_REMOTE', defined('APP_UPDATE_REMOTE') ? (string) APP_UPDATE_REMOTE : 'origin');
 }
@@ -148,7 +156,10 @@ function releaseGitRepoGuard(string $dir): ?string
     }
     $out = [];
     $code = 1;
-    exec('timeout 10 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' config --local --list 2>&1', $out, $code);
+    exec('timeout ' . UPDATE_CHECK_GIT_SECONDS . ' ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' config --local --list 2>&1', $out, $code);
+    if ($code === 124) {
+        return releaseTooSlow('answer', UPDATE_CHECK_GIT_SECONDS);
+    }
     if ($code !== 0) {
         return 'could not read the repository config: ' . trim(implode(' ', array_slice($out, 0, 2)));
     }
@@ -181,6 +192,31 @@ function releaseGitFetchArgs(): string
     return 'fetch ' . escapeshellarg(RELEASE_REMOTE);
 }
 
+/** What the page says when git did not answer in time. */
+function releaseTooSlow(string $what, int $seconds): string
+{
+    return "The server was too slow: git did not $what within $seconds seconds. Nothing was changed. Try again.";
+}
+
+/**
+ * Fetch the release remote under a time limit. Null when it worked, else what to tell the user; nothing in the checkout has
+ * changed either way. The caller has run releaseGitRepoGuard().
+ */
+function releaseFetch(string $dir, int $seconds = UPDATE_FETCH_SECONDS): ?string
+{
+    $out = [];
+    $code = 1;
+    exec('timeout ' . $seconds . ' ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . releaseGitFetchArgs() . ' 2>&1', $out, $code);
+    if ($code === 0) {
+        return null;
+    }
+    if ($code === 124) {
+        return releaseTooSlow('finish fetching', $seconds);
+    }
+
+    return 'The new version could not be downloaded, so nothing was changed: ' . releaseGitErrorText($out);
+}
+
 /** Run a git command in $dir. @return array{0:int,1:list<string>} exit code and output lines */
 function releaseGit(string $dir, string $args): array
 {
@@ -206,15 +242,30 @@ function releaseDescribeTag(string $dir, string $ref): ?string
 }
 
 /**
- * Composer rewrites vendor/composer/* AND vendor/autoload.php (the latter names the generated loader class in
- * vendor/composer/autoload_real.php), so on a server the tracked copies are always "modified" and git then refuses to switch
- * branches or pull. They are generated files: put them back before any branch switch or pull (the deploy script does the same).
- * They must always be restored TOGETHER: restoring only vendor/composer leaves an autoload.php that names a loader class the
- * restored autoload_real.php does not define, and every request then fatals (the 2026-10-06 outage). Nothing else is touched.
+ * Composer rewrites tracked files under vendor/ during an install or a maintenance run (vendor/composer/*, vendor/autoload.php and
+ * others), so on a server they end up "modified" and git then refuses to switch branches or pull. They are generated from the
+ * release, so every tracked file under vendor/ and plugins/vendor/ that differs from the commit is put back before the code changes.
+ * Whole folders are restored together: an autoload.php that does not match vendor/composer makes every request fail.
+ * Nothing outside those two folders is touched.
+ *
+ * @return list<string> the files that were restored
  */
-function releaseResetGeneratedFiles(string $dir): void
+function releaseResetGeneratedFiles(string $dir): array
 {
-    releaseGit($dir, "checkout -- ':/vendor/composer' ':/vendor/autoload.php'");
+    $restored = [];
+    foreach (['vendor', 'plugins/vendor'] as $folder) {
+        [$code, $out] = releaseGit($dir, '-c core.quotePath=false diff --name-only HEAD -- ' . escapeshellarg(':/' . $folder));
+        $files = $code === 0 ? array_values(array_filter(array_map('trim', $out), static fn (string $f): bool => str_starts_with($f, $folder . '/'))) : [];
+        if ($files === []) {
+            continue;
+        }
+        [$code] = releaseGit($dir, 'checkout HEAD -- ' . escapeshellarg(':/' . $folder));
+        if ($code === 0) {
+            $restored = array_merge($restored, $files);
+        }
+    }
+
+    return $restored;
 }
 
 function releaseCurrentBranch(string $dir): string
@@ -282,7 +333,7 @@ function releaseChannelStatus(string $dir, string $channel): array
  * Put the checkout on the channel's branch (it never discards work: a checkout that would overwrite local changes is refused by git).
  * The caller then updates the code (git pull) as usual.
  *
- * @return array{ok:bool, switched:bool, message:string}
+ * @return array{ok:bool, switched:bool, message:string, restored?:list<string>}
  */
 function releaseChannelEnsureBranch(string $dir, string $channel): array
 {
@@ -293,7 +344,7 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
     if (!$st['ref_exists'] || !$st['can_switch']) {
         return ['ok' => false, 'switched' => false, 'message' => $st['reason']];
     }
-    releaseResetGeneratedFiles($dir);
+    $restored = releaseResetGeneratedFiles($dir);
     $branch = escapeshellarg($st['branch']);
     [$exists] = releaseGit($dir, 'rev-parse --verify --quiet ' . escapeshellarg('refs/heads/' . $st['branch']));
     [$code, $out] = $exists === 0
@@ -312,7 +363,37 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
         }
     }
 
-    return ['ok' => true, 'switched' => true, 'message' => 'Switched to the ' . $st['branch'] . ' branch.'];
+    return ['ok' => true, 'switched' => true, 'message' => 'Switched to the ' . $st['branch'] . ' branch.', 'restored' => $restored];
+}
+
+/**
+ * The lock every change to this checkout takes. Never "fails open": when the lock file cannot be opened the caller must not go on.
+ *
+ * @return resource|null the held lock (released when it goes out of scope), or null with the reason in $problem
+ */
+function releaseUpdateLock(string $dir, ?string &$problem = null)
+{
+    $path = rtrim($dir, '/') . '/.git/rivetit-update.lock';
+    $lock = @fopen($path, 'c');
+    if ($lock === false) {
+        $problem = "The update lock file $path could not be opened, so another update could not be kept out. Nothing was changed. Check that the user running the update can write that file.";
+
+        return null;
+    }
+    if (!flock($lock, LOCK_EX | LOCK_NB)) {
+        fclose($lock);
+        $problem = 'Another update is already running. Wait for it to finish, then look at this page again.';
+
+        return null;
+    }
+
+    return $lock;
+}
+
+/** The message for a releaseGitRepoGuard() reason (a time limit already says that nothing was changed). */
+function releaseRefusal(string $reason): string
+{
+    return str_starts_with($reason, 'The server was too slow') ? $reason : 'Update refused: ' . $reason . '. Nothing was changed.';
 }
 
 /**
@@ -322,7 +403,7 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
  *
  *   1. fetch, move onto the channel's branch (forward only)
  *   2. unless $force: fast-forward check; a diverged or ahead checkout is refused BEFORE anything is touched
- *   3. only then restore the generated vendor files (together) and `git pull --ff-only` (or reset --hard when $force)
+ *   3. only then restore the generated vendor files (together) and `git merge --ff-only` (or reset --hard when $force)
  *   4. finally: $postUpdate() on every one of those exits
  *
  * @param callable():array $postUpdate returns ['ok'=>bool,'message'=>string] (rivetit_composer_install)
@@ -331,12 +412,13 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
 function releaseApplyUpdate(string $dir, string $channel, bool $force, callable $postUpdate): array
 {
     // One update of this checkout at a time, from the page or the command line. The lock ends with the process that holds it.
-    $lock = @fopen(rtrim($dir, '/') . '/.git/rivetit-update.lock', 'c');
-    if ($lock !== false && !flock($lock, LOCK_EX | LOCK_NB)) {
-        fclose($lock);
+    $lock = releaseUpdateLock($dir, $lockProblem);
+    if ($lock === null) {
+        // A checkout the guard refuses (missing or foreign .git) is the more useful reason when there is one.
+        $refuse = releaseGitRepoGuard($dir);
 
         return ['ok' => false, 'switched' => false, 'refused' => true, 'git_message' => '', 'post' => ['ok' => true, 'message' => 'not run'],
-            'message' => 'Another update is already running. Wait for it to finish, then look at this page again.'];
+            'message' => $refuse !== null ? releaseRefusal($refuse) : $lockProblem];
     }
     $post = ['ok' => false, 'message' => 'not run'];
     $res = [];
@@ -379,6 +461,8 @@ const RELEASE_LOCK_MIN_AGE_S = 600;
 /** Is a git process alive on this server? null when that cannot be seen. */
 function releaseGitRunning(string $proc = '/proc'): ?bool
 {
+    // With /proc hiding other users' processes (hidepid), "no git running" cannot be known: process 1 is then unreadable or absent.
+    $hidden = @file_get_contents($proc . '/1/comm') === false;
     $seen = false;
     foreach (glob($proc . '/[0-9]*/comm') ?: [] as $f) {
         $name = @file_get_contents($f);
@@ -391,7 +475,7 @@ function releaseGitRunning(string $proc = '/proc'): ?bool
         }
     }
 
-    return $seen ? false : null;
+    return $seen && !$hidden ? false : null;
 }
 
 /**
@@ -421,12 +505,23 @@ function releaseIndexLock(string $dir, string $proc = '/proc'): ?array
     return ['path' => $path, 'age' => $age, 'removable' => $why === '', 'why' => $why];
 }
 
-/** Removes exactly that file, after the same checks again. True when it is gone. */
+/** Removes exactly that file, holding the update lock, after the same checks again. True when it is gone. */
 function releaseRemoveIndexLock(string $dir, string $proc = '/proc'): bool
 {
-    $lock = releaseIndexLock($dir, $proc);
+    if (releaseGitRepoGuard($dir) !== null) {
+        return false;
+    }
+    $held = releaseUpdateLock($dir);
+    if ($held === null) {
+        return false;
+    }
+    try {
+        $lock = releaseIndexLock($dir, $proc);
 
-    return $lock !== null && $lock['removable'] && releaseGitRepoGuard($dir) === null && @unlink($lock['path']);
+        return $lock !== null && $lock['removable'] && @unlink($lock['path']);
+    } finally {
+        fclose($held);
+    }
 }
 
 /** The git half of releaseApplyUpdate(). @return array{ok:bool, switched:bool, message:string, git_message:string, post:array} */
@@ -437,12 +532,15 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
     $ref = RELEASE_REMOTE . '/' . $branch;
     $refuse = releaseGitRepoGuard($dir);
     if ($refuse !== null) {
-        $res['message'] = 'Update refused: ' . $refuse . '. Nothing was changed.';
+        $res['message'] = releaseRefusal($refuse);
         $res['refused'] = true;
         return $res;
     }
-    $fetch_out = [];
-    exec('timeout 60 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . releaseGitFetchArgs() . ' 2>&1', $fetch_out, $fetch_code);
+    // Stop here when the fetch failed: a force update would otherwise reset to the old refs and report success.
+    if (($problem = releaseFetch($dir)) !== null) {
+        $res['message'] = $problem;
+        return $res;
+    }
 
     $ensure = releaseChannelEnsureBranch($dir, $channel);
     if (!$ensure['ok']) {
@@ -450,6 +548,7 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
         return $res;
     }
     $res['switched'] = $ensure['switched'];
+    $res['restored'] = $ensure['restored'] ?? [];
 
     $st = releaseChannelStatus($dir, $channel);
     if (!$st['ref_exists']) {
@@ -462,11 +561,12 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
         return $res;
     }
 
-    releaseResetGeneratedFiles($dir);
+    $res['restored'] = array_values(array_unique(array_merge($res['restored'], releaseResetGeneratedFiles($dir))));
     if ($force) {
         [$code, $out] = releaseGit($dir, 'reset --hard ' . escapeshellarg($ref));
     } else {
-        [$code, $out] = releaseGit($dir, 'pull --ff-only ' . escapeshellarg(RELEASE_REMOTE) . ' ' . escapeshellarg($branch));
+        // Already fetched, so this is local. Deliberately no time limit: git killed half way would leave a mixed tree.
+        [$code, $out] = releaseGit($dir, 'merge --ff-only ' . escapeshellarg($ref));
     }
     $res['git_message'] = trim(implode("\n", $out));
     if ($code !== 0) {

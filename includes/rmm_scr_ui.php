@@ -795,7 +795,8 @@ function rivetRmmScrRunPanel(array $script, array $versions, array $scope, strin
         . '<div class="row g-3"><div class="col-md-4"><label class="form-label" for="scr_run_version">Version</label><select class="form-select select2" id="scr_run_version" name="script_version">' . $vOpts . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_run_timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_run_timeout" name="timeout_s" value="' . (int) $script['timeout_s'] . '"></div>'
         . rivetRmmExecContextField('scr_run', rivetRmmExecOfferedHere(), '', '', 'execution_context', 'Run as', 'col-md-4', 'The version\'s default')
-        . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">' . ($otherRmm > 0 ? 'Computers managed by another RMM are included (' . $otherRmm . ' of your computers are marked so). ' : '') . 'A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div></div>'
+        . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">' . ($otherRmm > 0 ? 'Computers managed by another RMM are included (' . $otherRmm . ' of your computers are marked so). ' : '') . 'A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div>'
+        . '<div class="small fw-semibold mt-1" data-scr-reach role="status" aria-live="polite"></div></div>'
         . '<div class="col-12"><h6 class="mb-2">Parameters</h6>' . $params . '</div>';
     if ($destr) {
         // the explicit confirmation is the extra checkbox of the in-page dialog (data-rmm-confirm-check); js/rmm_scr.js puts it into this field when the person confirms
@@ -1497,7 +1498,7 @@ function rivetRmmScrRunNowForm(array $s, ?array $script, array $scope, array $gr
     if (isset($s['device_count'])) {
         $extra = (int) ($s['skipped_other_rmm'] ?? 0);
         $managed = (int) ($s['other_rmm_count'] ?? 0) + $extra;
-        $facts[] = ['Computers', rivetRmmScrComputers((int) $s['device_count'] + $extra) . ($managed > 0 ? ', ' . $managed . ' of them managed by another RMM' : '')];
+        $facts[] = ['Computers', rivetRmmScrReachWords((int) $s['device_count'] + $extra, $managed)];
     }
     $sentence = 'Run the script "' . $name . '", version ' . (int) $s['script_version'] . ', now on ' . $label . '.';
 
@@ -1524,6 +1525,12 @@ function rivetRmmScrOtherRmmSentence(array $data): string
     $without = (int) ($data['skipped_other_rmm'] ?? 0);
 
     return ($with > 0 ? ' Includes ' . rivetRmmScrComputers($with) . ' managed by another RMM.' : '') . ($without > 0 ? ' Skips ' . rivetRmmScrComputers($without) . ' managed by another RMM.' : '');
+}
+
+/** "3 computers, 1 of them managed by another RMM". */
+function rivetRmmScrReachWords(int $computers, int $otherRmm): string
+{
+    return rivetRmmScrComputers($computers) . ($otherRmm > 0 ? ', ' . $otherRmm . ' of them managed by another RMM' : '');
 }
 
 /** "3 computers" / "1 computer". */
