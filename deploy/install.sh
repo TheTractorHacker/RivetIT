@@ -39,6 +39,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=./lib/pkg_guard.sh
 source "${SCRIPT_DIR}/lib/pkg_guard.sh"
+# shellcheck source=./lib/php_repo.sh
+source "${SCRIPT_DIR}/lib/php_repo.sh"
 # shellcheck source=./lib/version_check.sh
 source "${SCRIPT_DIR}/lib/version_check.sh"
 # shellcheck source=./lib/cron_manager.sh
@@ -85,11 +87,11 @@ REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw f
 # poppler-utils (pdfinfo/pdftoppm/pdftotext/pdftohtml) and util-linux (prlimit) are run by the Training PDF
 # lessons and the KB PDF import; without them every PDF upload fails with "not a readable PDF".
 
-# php-mysqli is not a real ondrej/php package name — mysqli/pdo_mysql ship
+# php-mysqli is not a real package name — mysqli/pdo_mysql ship
 # together in php-mysql. php-sodium does not exist either: libsodium has been
 # a PHP core (bundled) extension since PHP 7.2, so it comes for free with
 # php-common (a dependency of every package below) — nothing to list.
-# php-opcache is ALSO bundled by default as of the 8.5 ondrej/php build (it
+# php-opcache is ALSO bundled by default as of the 8.5 deb.sury.org build (it
 # was still its own package for 8.4 and earlier) — confirmed empirically
 # 2026-09-28 (`apt-cache policy php8.5-opcache` -> no such package, while
 # `php8.5 -v` already reports "with Zend OPcache"); deliberately not listed
@@ -644,18 +646,17 @@ install_packages() {
     check_packages "${first[@]}"
 
     if ! apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then
-        warn "php${PHP_VERSION} packages are not available from the currently configured APT repositories (Ubuntu 24.04's default repos ship PHP 8.3)."
-        announce "Adding the ondrej/php PPA (ppa:ondrej/php) to provide PHP ${PHP_VERSION} packages."
-        if ! package_installed software-properties-common; then
-            pkg_guard_apt install -y software-properties-common
-            apt-get install -y --no-remove software-properties-common
-        fi
-        add-apt-repository -y ppa:ondrej/php
+        # Ubuntu 24.04 only; 26.04 and anything else stops here, with no third-party repository added (lib/php_repo.sh).
+        php_repo_require_sury "${OS_ID}" "${OS_CODENAME}"
+        announce "Adding ${SURY_PHP_URI} to provide PHP ${PHP_VERSION} (Ubuntu 24.04's own PHP is 8.3). It also carries newer builds of some system libraries; installing PHP upgrades the ones it needs."
+        apt_install_if_missing ca-certificates curl gpg
+        php_repo_add_sury "${OS_CODENAME}"
         apt-get update -qq
-        if ! ( check_packages "${base[@]}" "${REQUIRED_PHP_PACKAGES[@]}" ); then
-            add-apt-repository -y --remove ppa:ondrej/php || warn "Could not remove ppa:ondrej/php again: run 'add-apt-repository --remove ppa:ondrej/php'."
+        if ! ( apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1 || die "apt still does not offer php${PHP_VERSION}-fpm (is packages.sury.org reachable?)."
+               check_packages "${base[@]}" "${REQUIRED_PHP_PACKAGES[@]}" ); then
+            php_repo_remove_added
             apt-get update -qq || true
-            die "Stopped. The ppa:ondrej/php repository added a moment ago was removed again."
+            die "Stopped before installing PHP. A repository added by this run was removed again."
         fi
     fi
 
@@ -1782,6 +1783,7 @@ main() {
     info "=== RivetIT installer starting for ${DOMAIN} ==="
     info "App directory: ${APP_DIR}"
     info "Database name / user: ${DB_NAME}"
+    php_repo_frozen_notice "${OS_CODENAME}"
     info "Mode: $([[ "${PROXY_MODE}" -eq 1 ]] && echo 'reverse-proxy backend (self-signed cert)' || echo 'direct TLS')"
     info "Network path: ${LOCAL_PROXIES} local reverse prox$([[ "${LOCAL_PROXIES}" -eq 1 ]] && echo y || echo ies), Cloudflare $([[ "${BEHIND_CLOUDFLARE}" -eq 1 ]] && echo yes || echo no)"
 
@@ -1791,7 +1793,7 @@ main() {
         install_packages
     else
         # An interactive run always asks, even with other flags supplied — this is a genuine
-        # system-level change (adds a PPA, runs apt-get install, enables/starts services) that
+        # system-level change (may add a package repository, runs apt-get install, enables/starts services) that
         # --skip-firewall/--skip-fail2ban's silent-flag convention doesn't fit as well: those
         # only affect THIS instance, installing packages affects the whole box. Default answer
         # is yes (a bare Enter installs) since that is what a genuinely fresh box needs.
@@ -1856,6 +1858,7 @@ main() {
 
     set +x
     print_summary
+    php_repo_frozen_notice "${OS_CODENAME}"
 }
 
 main "$@"

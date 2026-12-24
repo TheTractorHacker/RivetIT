@@ -147,6 +147,46 @@ RivetIT needs **MariaDB 10.6 or newer**. MySQL (and Percona) do not work: the da
 4. Install MariaDB on a **new** server (installing it over MySQL replaces MySQL). Create the database (`CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`) and an account with the rights `deploy/install.sh` grants (its `GRANT` lines), then load the dump: `mariadb <database> < rivetit-mariadb.sql`.
 5. Point `config.php` at the new server, start the web server and cron, sign in, open a few records and a stored password, then run the update.
 
+## PHP package source
+
+Ubuntu 26.04 ships PHP 8.5 and Ubuntu fixes it: add no third-party source there. Ubuntu 24.04 ships PHP 8.3, which is too old, so PHP 8.5
+comes from [packages.sury.org/php](https://packages.sury.org/php/); `deploy/install.sh` adds it there, after checking the signing key
+(`15058500A0235D97F5D10063B188E2B695BD4743`). That repository also carries newer builds of some system libraries (for example libpcre2),
+so `apt upgrade` lists more than PHP.
+
+**`ppa:ondrej/php` is frozen and gets no more PHP security updates.** Its packages moved to packages.sury.org. The installer, the Update page and `update_cli.php` say so on a server
+that still has it; nothing is switched for you. On 24.04:
+
+```bash
+sudo apt update
+sudo apt install debsuryorg-repository-php
+sudo add-apt-repository --remove ppa:ondrej/php
+sudo apt update
+sudo apt upgrade      # read the list before you answer yes
+sudo systemctl restart php8.5-fpm
+```
+
+On 26.04, if the PPA was added: `sudo add-apt-repository --remove ppa:ondrej/php && sudo apt update`. Packages already installed from the
+PPA stay until Ubuntu's version is newer (`apt policy php8.5-fpm` shows which one is installed).
+
+To add the source to a 24.04 server by hand (not needed after `deploy/install.sh`, or after the commands above). Paste it into a root
+shell; it stops without adding anything when the download or the key check fails:
+
+```bash
+apt-get update && apt-get install ca-certificates curl gpg
+d=$(mktemp -d)
+curl -fsSLo "$d/keyring.deb" https://packages.sury.org/debsuryorg-archive-keyring.deb &&
+dpkg-deb -x "$d/keyring.deb" "$d/x" &&
+gpg --homedir "$d" --show-keys --with-colons "$d/x/usr/share/keyrings/debsuryorg-archive-keyring.gpg" |
+    grep -q '^fpr:::::::::15058500A0235D97F5D10063B188E2B695BD4743:' &&
+dpkg -i "$d/keyring.deb" &&
+printf 'Types: deb\nURIs: https://packages.sury.org/php/\nSuites: noble\nComponents: main\nSigned-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg\n' \
+    > /etc/apt/sources.list.d/php.sources &&
+echo "Source added." || echo "STOPPED: the download or the key check failed; no source was added."
+rm -rf "$d"
+apt-get update
+```
+
 ## 4. Backup & disaster recovery
 
 **Two independent backup systems exist. Knowing which one you're restoring matters — they use different
