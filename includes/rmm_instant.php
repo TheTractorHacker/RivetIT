@@ -89,3 +89,29 @@ function rivetRmmInstantSync(\RivetCore\Rmm\RmmModule $rmm, \mysqli $mysqli): vo
         error_log('instant delivery: ' . get_class($e));
     }
 }
+
+/** True when this computer's agent announced `instant:jobs` and checked in within the offline limit. */
+function rivetRmmInstantDeviceReady(\mysqli $mysqli, int $deviceId, int $offlineAfterS): bool
+{
+    $st = $mysqli->prepare('SELECT 1 FROM endpoint_agent_devices d JOIN rmm_device_state s ON s.device_id = d.device_id WHERE d.device_id = ? AND d.revoked_at IS NULL AND d.retired_at IS NULL AND d.last_checkin_at > UTC_TIMESTAMP() - INTERVAL ? SECOND AND s.capabilities_json LIKE ?');
+    $like = '%"' . \RivetCore\Rmm\Instant\InstantProtocol::CAP . '"%';
+    $st->bind_param('iis', $deviceId, $offlineAfterS, $like);
+    $st->execute();
+
+    return $st->get_result()->num_rows > 0;
+}
+
+/** What to say after a job was queued for one computer. Never throws; in doubt it names the check-in. */
+function rivetRmmInstantQueuedWords(\mysqli $mysqli, int $deviceId): string
+{
+    try {
+        $rmm = rivetRmmModule($mysqli);
+        if ($rmm->instantDelivery()->health()['state'] === 'working' && rivetRmmInstantDeviceReady($mysqli, $deviceId, (int) $rmm->settings()->get()['offline_after_s'])) {
+            return 'Job queued. It should start within a few seconds.';
+        }
+    } catch (\Throwable $e) {
+        error_log('instant delivery: ' . get_class($e));
+    }
+
+    return 'Job queued. The device runs it the next time it checks in.';
+}
