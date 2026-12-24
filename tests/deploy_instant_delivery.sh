@@ -2,7 +2,7 @@
 # The instant "Run now" installer, run as an ordinary user in private folders (systemd is not called): what it writes and what it refuses.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-[[ "$(id -u)" -ne 0 ]] || { echo "SKIP  run as an ordinary user"; exit 0; }
+[[ "$(id -u)" -ne 0 ]] || { echo "SKIP  run as an ordinary user"; exit 77; }
 T="$(mktemp -d /tmp/instant-dep.XXXXXX)"; trap 'rm -rf "${T:?}"' EXIT
 fail=0
 ok() { if [[ "$1" -eq 0 ]]; then echo "PASS  $2"; else echo "FAIL  $2"; sed 's/^/      /' "$T/log" | tail -n 8; fail=1; fi; }
