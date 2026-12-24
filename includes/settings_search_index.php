@@ -134,12 +134,23 @@ function searchSettingsIndex(string $query, int $limit = 5): array {
         return [];
     }
 
+    require_once __DIR__ . '/settings_switch_index.php';
     $needle = mb_strtolower($query);
     $matches = [];
+    $controls = [];
 
     foreach (getSettingsSearchIndex() as $entry) {
         if (!$entry['visible']) {
             continue;
+        }
+        // a switch or named field of the page whose label holds the words: the most exact place to open
+        foreach (mb_strlen($needle) >= 4 ? rivetSettingsPageFiles($entry['url']) : [] as $file) {
+            foreach (rivetSettingsSwitches((string) file_get_contents($file)) as $control) {
+                if (mb_strpos(mb_strtolower($control['label']), $needle) !== false) {
+                    $controls[] = ['title' => $entry['label'] . ' › ' . $control['label'], 'subtitle' => 'Settings', 'url' => $entry['url'] . '#' . $control['id']];
+                    break 2;
+                }
+            }
         }
         $title = $entry['label'];
         $url = $entry['url'];
@@ -173,6 +184,10 @@ function searchSettingsIndex(string $query, int $limit = 5): array {
             break;
         }
     }
+
+    // exact controls first; a page already listed for its own name is not repeated by them
+    $urls = array_map(static fn (array $c): string => strtok($c['url'], '#'), $controls);
+    $matches = array_merge($controls, array_values(array_filter($matches, static fn (array $x): bool => !in_array(strtok($x['url'], '#'), $urls, true))));
 
     return $matches;
 }

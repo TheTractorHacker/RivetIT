@@ -475,6 +475,7 @@ tests/it_rt_delta_14_rmm_tiles_scope.php
 tests/it_sec_api_gate_test.php
 tests/it_sec_apps_scope_test.php
 tests/it_sec_apps_bulk_test.php
+tests/it_settings_search_switches_test.php
 tests/it_sec_clamav_count_test.php
 tests/it_sec_display_test.php
 tests/it_sec_pages_hardening_test.php
@@ -578,6 +579,7 @@ tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
+tests/update_git_lock.php
 tests/db_engine_mariadb.php
 tests/web_routes_notice.php
 tests/backup_write_check.php
@@ -628,3 +630,4 @@ tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php
 tests/it_report_unassigned_test.php
 tests/deploy_install_server_checks.sh
+tests/rmm_agent_update_one.php

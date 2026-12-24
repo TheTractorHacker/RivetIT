@@ -7,6 +7,7 @@ require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_mesh_cards.php';   // rc.12: the device's Mesh agent state
 require_once dirname(__DIR__) . '/includes/rmm_mesh_push.php';    // rc.16: Install / Remove MeshCentral agent
 require_once dirname(__DIR__) . '/includes/rmm_device_actions.php';   // rc.60: Move to Department
+require_once dirname(__DIR__) . '/includes/rmm_update_ui.php';   // update ring and "update this computer"
 
 use RivetCore\Rmm\Authz\RmmAbility;
 use RivetCore\Rmm\Support\Sql;
@@ -99,6 +100,10 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
             <tr><td class="text-muted">Remote access</td><td><?= $mesh ? 'Mapped to a MeshCentral node (' . $h($mesh['source']) . ')' : 'Not mapped to a MeshCentral node' ?></td></tr>
         </table>
     </div></div>
+
+    <?php if (!empty($session_is_admin) && $dev['link_state'] === 'linked' && $dev['revoked_at'] === null && $dev['retired_at'] === null) {
+        echo rivetRmmAgentUpdateCard(rivetRmmAgentUpdateModel($rmm, $dev), $device_id, (string) $dev['hostname'], (string) $_SESSION['csrf_token']);
+    } ?>
 
     <div class="card mb-3"><div class="card-header"><h5 class="card-title mb-0">Inventory</h5></div><div class="card-body">
         <table class="table table-sm table-borderless mb-2">
