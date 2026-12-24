@@ -44,7 +44,7 @@ final class AfterCommit
         }
         try {
             logAction('Training', $action, $description, 0, $entityId);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: logAction failed: ' . $e->getMessage());
         }
     }
@@ -54,7 +54,7 @@ final class AfterCommit
     {
         try {
             (new AuditService($c->db))->log($event, $c->userId > 0 ? $c->userId : null, $entityType, $entityId, $action, $summary, $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }

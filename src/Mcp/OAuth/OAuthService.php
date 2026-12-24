@@ -29,7 +29,7 @@ final class OAuthService
         $this->audit = $audit ?? static function (string $event, ?int $actor, ?string $type, $id, string $action, ?string $summary, array $meta): void {
             try {
                 \ITFlow\Audit\AuditService::record($event, $actor, $type, $id, $action, $summary, $meta);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('MCP OAuth audit not recorded: ' . $e::class);
             }
         };

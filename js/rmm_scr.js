@@ -36,6 +36,26 @@
         }
     }
 
+    // ---- editor hint: a PowerShell param() block at the top (the same question as rivetRmmScrHasParamBlock() in PHP)
+    var hint = document.getElementById('scr_param_hint');
+    var script = document.getElementById('scr_body');
+    if (hint && script) {
+        var picked = document.getElementById('scr_language');
+        var before = /^(\s+|<#[\s\S]*?#>|#[^\n]*|using\s[^\n]*|\[(?:[^\[\]]|\[[^\]]*\])*\])/i;
+        var fixed = counter ? counter.getAttribute('data-lang') : '';
+        var check = function () {
+            var text = script.value, m;
+            while ((m = before.exec(text))) { text = text.slice(m[0].length); }
+            hint.classList.toggle('d-none', !((picked ? picked.value : fixed) === 'powershell' && /^param\s*\(/i.test(text)));
+        };
+        script.addEventListener('input', check);
+        if (picked) {
+            picked.addEventListener('change', check);
+            if (window.jQuery) { window.jQuery(picked).on('change', check); }   // select2 announces its changes through jQuery
+        }
+        check();
+    }
+
     // ---- run buttons: the sentence of the confirmation dialog names the script, the version and the target
     function sentence(name, version, target, destructive) {
         return 'Run the script "' + name + '", version ' + version + ', on ' + target + '. One job is queued for each matching device that is linked and able to run it; a device that is offline runs it when it returns, until the job expires.'
@@ -205,7 +225,7 @@
             var inner = holder ? holder.querySelector('select') : null;
             var name = inner && inner.options[inner.selectedIndex] ? inner.options[inner.selectedIndex].text.replace(/\s*\(\d+ devices?\)$/, '') : '';
             var lead = { group: 'the group ', tag: 'the devices tagged ', client: 'the department ', site: 'the site ', device: 'the computer ', policy: 'the devices of the policy ' }[type] || '';
-            return lead + name;
+            return name ? lead + name : 'the chosen computers';
         }
         function waitWords(hours) {
             var s = Math.round(hours * 3600);
@@ -250,9 +270,15 @@
                 var n = parseInt(val('sch_iv'), 10), unit = val('sch_ivu');
                 when = n >= 1 ? intervalWords(n, unit) : '';
             } else {
-                var c = val('sch_cron').trim();
-                when = c ? 'on the cron timetable ' + c + ' (UTC)' : '';
+                var c = val('sch_cron').trim(), zs = document.getElementById('sch_cron_zone'), zl = 'UTC';
+                if (zs && zs.options[zs.selectedIndex]) { zl = zs.options[zs.selectedIndex].getAttribute('data-label') || 'UTC'; }
+                when = c ? 'on the cron timetable ' + c + ' (' + zl + ')' : '';
             }
+            var os = document.getElementById('sch_onstart');
+            if (when && os && os.checked) { when += ', and also when a computer starts,'; }
+            // an old UTC schedule: the daylight-saving note follows the "Follow local time" box
+            var fl = document.getElementById('sch_follow'), dl = document.getElementById('sch_dst_local'), du = document.getElementById('sch_dst');
+            if (fl && dl && du) { dl.classList.toggle('d-none', !fl.checked); du.classList.toggle('d-none', fl.checked); }
             var exp = parseFloat(val('sch_exp'));
             var sentence = when ? 'Runs ' + when + ' on ' + targetPhrase() + '.' + (exp > 0 ? ' Computers that are off get it when they start, up to ' + waitWords(exp) + ' later.' : '') : 'Fill in the time to see when it runs.';
             var se = document.getElementById('sch-sentence'), ne = document.getElementById('sch-next'), nl = document.getElementById('sch-next-label');

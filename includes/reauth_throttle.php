@@ -30,7 +30,7 @@ function reauthRecordFailure(int $userId, string $action): void
 {
     try {
         \ITFlow\Audit\AuditService::record('auth.reauth_failed', $userId, 'user', $userId, 'failed', "Wrong current password for $action");
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         error_log('reauth failure audit failed: ' . $e->getMessage());
     }
 }

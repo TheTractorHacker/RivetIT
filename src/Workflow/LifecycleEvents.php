@@ -129,7 +129,7 @@ class LifecycleEvents
             }
             $gateway->audit('employee.offboarded', null, 'contact', (int) $r['contact_id'], 'completed', 'An offboarding workflow was completed', [
                 'contact_id' => (int) $r['contact_id'], 'client_id' => (int) $r['contact_client_id'], 'run_id' => (int) $r['run_id'], 'run_status' => (string) $r['status']]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('employee.offboarded skipped: ' . $e->getMessage());
         }
     }
@@ -188,7 +188,7 @@ class LifecycleEvents
             }
 
             return $events;
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('lifecycle events skipped: ' . $e->getMessage());
 
             return [];

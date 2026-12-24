@@ -52,6 +52,7 @@ function rivetRmmExecReasonLabel(?string $reason): string
         'actual_context_differs' => 'The agent ran it in a different context than requested',
         'actual_context_invalid' => 'The agent reported an unknown context',
         'actual_context_missing' => 'The agent did not report the context it used',
+        'client_archived' => 'The department is archived',
     ];
 
     return $words[$reason] ?? $reason;
@@ -306,7 +307,7 @@ function rivetRmmExecLegacyGate(\mysqli $mysqli, int $userId, int $assetId, int 
             return 'The approval chain is switched on, and a script run through Tactical RMM cannot follow it. Run the script through the RivetIT agent instead.';
         }
         $audit->event(ExecAudit::EVENT_RUN_QUEUED, null, "$what was allowed (legacy Tactical RMM path)", $userId, $clientId, $assetId, 'rmm_job', null, $meta + ['via' => 'tactical']);
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         error_log('rmm exec legacy gate: ' . get_class($e));
         // fail closed only on the part that can be read: an unreadable suspension table is reported by Core as a suspension (unreadable) above; anything else lets the legacy run proceed as before
     }

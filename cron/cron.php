@@ -1313,7 +1313,8 @@ try {
     require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
     $ea_stats = rivetRmmHousekeeping($mysqli);
     if (array_sum($ea_stats) > 0) {
-        logApp("Cron", "info", "Endpoint agent housekeeping: " . json_encode($ea_stats));
+        $ea_stopped = !empty($ea_stats['schedule_archived_unknown']) || !empty($ea_stats['patch_archived_unknown']) || !empty($ea_stats['deploy_archived_unknown']);
+        logApp("Cron", $ea_stopped ? "error" : "info", "Endpoint agent housekeeping: " . json_encode($ea_stats));
     }
 } catch (\Throwable $e) {
     logApp("Cron", "error", "Endpoint agent housekeeping failed: " . $e->getMessage());

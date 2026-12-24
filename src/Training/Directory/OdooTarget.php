@@ -59,7 +59,7 @@ final class OdooTarget
             (new AuditService($db))->log('training.odoo_target_accepted', $userId, 'odoo_integration', (int) ($integrationRow['odoo_integration_id'] ?? 0),
                 'accept', mb_substr('Accepted Odoo target ' . self::describe($integrationRow) . ': ' . $reason, 0, 500),
                 ['from' => $from, 'to' => $current, 'reason' => $reason]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }

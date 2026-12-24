@@ -155,7 +155,7 @@ final class VendorRoles
     {
         try {
             (new AuditService($this->db))->log($event, $actor->userId > 0 ? $actor->userId : null, $kind, $id, str_contains($event, 'add') ? 'create' : 'delete', $summary, ['vendor_id' => $vendorId, 'role' => $role]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             // auditing never breaks the action
         }
     }

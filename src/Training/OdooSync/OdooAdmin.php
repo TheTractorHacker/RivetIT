@@ -619,7 +619,7 @@ final class OdooAdmin
         $summary = (string) Text::clip($summary, 480);
         try {
             (new AuditService($db))->log($event, $userId > 0 ? $userId : null, 'training_automation', 1, $action, $summary, $meta);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training: audit failed: ' . $e->getMessage());
         }
     }

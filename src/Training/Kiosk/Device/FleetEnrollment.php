@@ -174,13 +174,13 @@ final class FleetEnrollment
         try {
             (new AuditService($db))->log('training.kiosk_fleet_enrolled', null, 'training_kiosk', (int) $r['id'], 'fleet_enroll', $summary,
                 ['fleet_id' => $fleetId, 'serial' => $sn, 'state' => $r['active'] ? 'active' : 'pending', 'note' => $r['note']]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training kiosk audit: ' . get_class($e));
         }
         if (function_exists('logAction')) {
             try {
                 logAction('Training', 'Device', $summary, 0, (int) $r['id']);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training kiosk logAction: ' . get_class($e));
             }
         }
@@ -201,7 +201,7 @@ final class FleetEnrollment
         if ($fleetId !== null) {
             try {
                 (new AuditService($db))->log('training.kiosk_fleet_refused', null, 'training_fleet_link', $fleetId, 'fleet_refused', 'A device used a training fleet link that is ' . str_replace('_', ' ', $reason), ['reason' => $reason]);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training kiosk audit: ' . get_class($e));
             }
         }

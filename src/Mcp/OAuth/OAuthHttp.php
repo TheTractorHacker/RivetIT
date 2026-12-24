@@ -207,7 +207,7 @@ final class OAuthHttp
             }
             $tag = self::clientTag($clientId);
             \ITFlow\Integration\IntegrationAuth::audit($db, 'MCP OAuth', 'Failed', 'Token request refused (' . preg_replace('/[^a-z_]/', '', $error) . ')' . ($tag !== '' ? ' [c:' . $tag . ']' : ''), 0, self::clientIp());
-        } catch (\Throwable) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable) {
             // the per-minute counters still apply
         }
     }

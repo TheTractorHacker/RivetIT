@@ -204,13 +204,13 @@ final class DeviceLifecycle
         $summary = 'Revoked training device "' . $label . '"';
         try {
             (new AuditService($db))->log('training.kiosk_revoked', null, 'training_kiosk', $kioskId, 'revoke', $summary, ['reason' => self::EXPIRED_REASON]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             error_log('Training kiosk audit: ' . get_class($e));
         }
         if (function_exists('logAction')) {
             try {
                 logAction('Training', 'Device', $summary . ' (' . self::EXPIRED_REASON . ')', 0, $kioskId);
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('Training kiosk logAction: ' . get_class($e));
             }
         }

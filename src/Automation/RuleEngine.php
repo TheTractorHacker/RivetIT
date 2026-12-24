@@ -278,7 +278,7 @@ final class RuleEngine
         $result = $this->run((int) $run['rule_id'], (string) $run['event_type'], $ctx, 1, 'manual', $runId);
         try {
             $this->gateway->audit('automation.rule_rerun', $byUserId, 'automation_rule', (int) $run['rule_id'], 'rerun', mb_substr("Run #$runId of rule '" . $rule['name'] . "' repeated by hand: " . $result['status'], 0, 480), ['rule_id' => (int) $run['rule_id'], 'run_id' => $runId, 'new_run_id' => $result['run_id']]);
-        } catch (\Throwable $e) {
+        } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
             // the audit row is best effort
         }
 

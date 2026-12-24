@@ -92,7 +92,7 @@ final class ComplianceService
                     'Compliance framework: ' . $action,
                     array_intersect_key($details, array_flip(['key', 'version', 'by', 'from', 'to']))
                 );
-            } catch (\Throwable $e) {
+            } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
                 error_log('compliance framework audit entry skipped: ' . get_class($e));
             }
         });

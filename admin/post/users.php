@@ -344,7 +344,7 @@ if (isset($_POST['edit_user'])) {
             \ITFlow\Audit\AuditService::record('user.department_access_changed', intval($session_user_id) ?: null, 'user', $user_id, 'update', "Department access of $name changed",
                 ['user_id' => $user_id, 'before' => $audit_old_clients, 'after' => $audit_new_clients, 'note' => 'empty = every department']);
         }
-    } catch (\Throwable $e) {
+    } catch (\RivetCore\Database\TransactionLostException $lost) { throw $lost; } catch (\Throwable $e) {
         // auditing never breaks the action
     }
 

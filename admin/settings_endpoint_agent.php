@@ -90,6 +90,9 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
 <?php if ($stateProblem) { ?>
 <div class="alert alert-warning"><strong>The module state file is missing or does not match the settings.</strong> The agent gate reads <code><?= $h($stateDir) ?>/rmm_state.json</code>. Make the directory writable by the web server user (for example <code>sudo -u www-data mkdir -p <?= $h($stateDir) ?></code>, or <code>chown -R www-data</code> it) and save the switch again; until then a stale file can keep answering agents with "disabled".</div>
 <?php } ?>
+<?php foreach ($moduleOn ? rivetRmmArchivedUnknown($mysqli) : [] as $stopped) { ?>
+<div class="alert alert-danger" role="alert"><?= $h($stopped) ?></div>
+<?php } ?>
 <?php ob_start(); ?>
 <div class="card mb-3" id="module">
     <div class="card-header py-3 d-flex align-items-center justify-content-between">

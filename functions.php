@@ -4469,6 +4469,8 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
         $slug = static fn ($v) => trim((string) preg_replace('/[^a-z0-9]+/', '_', strtolower((string) $v)), '_');
         try {
             \ITFlow\Audit\AuditService::record($slug($raw_log_type) . '.' . $slug($raw_log_action), $session_user_id > 0 ? $session_user_id : null, $slug($raw_log_type), $entity_id > 0 ? $entity_id : null, $slug($raw_log_action), $raw_log_description, $client_id > 0 ? ['client_id' => $client_id] : []);
+        } catch (\RivetCore\Database\TransactionLostException $e) {
+            throw $e;   // the database has ended the caller's transaction: going on would report work that is gone
         } catch (\Throwable $e) {
             // Auditing must never break the action being logged.
         }
