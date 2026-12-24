@@ -54,7 +54,7 @@ it can actually write into that bind-mounted checkout.
 `.env`; it prefixes both container names and the image tag, so the stacks neither collide nor overwrite each
 other's image. The compose service keys (`app`, `db`) and the `itflow_db_data` volume keep the names they
 had before the RivetIT rename, so an existing stack comes back up on its existing database. Upgrading such
-a stack: `git pull` then `docker compose up -d --build`; Compose recreates both containers under the new
+a stack: `git checkout -- vendor/composer vendor/autoload.php` (see [Updating](#5-updating)), `git pull`, then `docker compose up -d --build`; Compose recreates both containers under the new
 names and reattaches the same volume. `docker-compose.yml`'s own `DB_NAME`/`DB_USER` fallback (used only
 when `.env` sets neither) stays `itflow` for the same reason — a stack that never set them explicitly really
 does have a database named `itflow` inside that volume. `.env.example`'s suggested values for a **new**

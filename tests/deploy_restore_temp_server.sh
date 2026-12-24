@@ -63,4 +63,13 @@ real="$(sed -n 's/^REAL=//p' <<<"$o")"
 pat="$(grep -o "pkill -f '[^']*'" "$ROOT/CHANGELOG.md" | head -1 | cut -d"'" -f2)"
 [[ -n "$pat" ]] && pgrep -f "$pat" | grep -qx "${real:-0}" && ok "the CHANGELOG command matches a leftover server" || bad "pattern '$pat' does not match process ${real}"
 [[ -z "$real" ]] || kill "$real" 2>/dev/null
+for i in $(seq 50); do [[ -z "$(servers)" ]] && break; sleep 0.1; done
+
+# folders a killed restore left are removed by the next one: only these names, real directories, a day old
+S="$T/sweep"; mkdir -p "$S/rivetit-restore-test.old001/data" "$S/rivetit-restore-ctl.old002" "$S/rivetit-restore-test.new003" "$S/rivetit-restore-test.toolong04" "$S/other.old005" "$S/kept"
+ln -s "$S/kept" "$S/rivetit-restore-ctl.link06"
+touch -h -d '2 days ago' "$S"/rivetit-restore-test.old001 "$S"/rivetit-restore-ctl.* "$S/rivetit-restore-test.toolong04" "$S/other.old005" "$S/kept"
+( export PATH="$T/bin:$PATH"; source "$ROOT/deploy/lib/common.sh"; set +e; _preflight_sweep_leftovers "$S" )
+left="$(cd "$S" && echo *)"
+[[ "$left" == "kept other.old005 rivetit-restore-ctl.link06 rivetit-restore-test.new003 rivetit-restore-test.toolong04" ]] && ok "old leftover folders are removed, nothing else" || bad "left: $left"
 exit $fail

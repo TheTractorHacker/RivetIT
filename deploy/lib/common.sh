@@ -259,6 +259,14 @@ _preflight_pick_svc_user() {
 # IT-RT5: as root the installer and the server are run AS the service account (setpriv drops privileges BEFORE the program starts); --user is never
 # passed. mariadb-install-db --user as root chowns the live server's PAM helper folder to that account and makes it setuid root, and an
 # AppArmor-confined mariadbd has no setuid/setgid capability, so --user could not even start there.
+# _preflight_sweep_leftovers BASE: a restore that was killed outright (SIGKILL, power loss) runs no cleanup and leaves its two folders. Removes the ones
+# with exactly these names that are real directories, owned by the account running the restore and unchanged for a day; none while a temporary
+# server is running.
+_preflight_sweep_leftovers() {
+    ! pgrep -f '(mariadbd|mysqld) .*/rivetit-restore-test\.' >/dev/null 2>&1 || return 0
+    find "${1%/}/" -mindepth 1 -maxdepth 1 -type d -uid "$(id -u)" -mmin +1440 \
+        \( -name 'rivetit-restore-test.??????' -o -name 'rivetit-restore-ctl.??????' \) -exec rm -rf -- {} + 2>/dev/null || true
+}
 _preflight_start_temp_instance() {
     local dump="$1" target_defaults="${2:-}" server="" installer="" base d c need_kb have_kb dump_kb i svc_user="" svc_uid="" svc_gid="" priv=() pw datadir=""
     for server in mariadbd mysqld; do command_exists "${server}" && break; server=""; done
@@ -267,6 +275,7 @@ _preflight_start_temp_instance() {
     [[ -n "${installer}" ]] || { _PREFLIGHT_TEMP_ERR="no mariadb-install-db on PATH (the database server package is missing)"; return 1; }
     base="${RIVETIT_RESTORE_TMPDIR:-${TMPDIR:-/var/tmp}}"
     [[ -d "${base}" && -w "${base}" ]] || { _PREFLIGHT_TEMP_ERR="${base} is not a writable directory (set RIVETIT_RESTORE_TMPDIR)"; return 1; }
+    _preflight_sweep_leftovers "${base}"
     dump_kb=$(( ($(stat -c %s -- "${dump}") + 1023) / 1024 ))
     need_kb=$(( dump_kb * 4 + 400 * 1024 ))
     have_kb="$(df -Pk -- "${base}" | awk 'NR==2{print $4}')"
