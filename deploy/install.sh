@@ -641,12 +641,13 @@ install_packages() {
     mapfile -t base < <(pkg_guard_without_installed_mariadb "${REQUIRED_BASE_PACKAGES[@]}")
     [[ "${#base[@]}" -eq "${#REQUIRED_BASE_PACKAGES[@]}" ]] || info "MariaDB is already installed: keeping it."
     # Checked before any package or repository is added. PHP is part of it when the configured repositories have it.
+    php_repo_tested_system "${OS_ID}" "${OS_CODENAME}" || php_repo_untested_system "${REQUIRED_PHP_PACKAGES[@]}"
     first=("${base[@]}")
     if apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then first+=("${REQUIRED_PHP_PACKAGES[@]}"); fi
     check_packages "${first[@]}"
 
-    if ! apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then
-        # Ubuntu 24.04 only; 26.04 and anything else stops here, with no third-party repository added (lib/php_repo.sh).
+    if php_repo_tested_system "${OS_ID}" "${OS_CODENAME}" && ! apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then
+        # Ubuntu 24.04 only; 26.04 stops here, with no third-party repository added (lib/php_repo.sh).
         php_repo_require_sury "${OS_ID}" "${OS_CODENAME}"
         announce "Adding ${SURY_PHP_URI} to provide PHP ${PHP_VERSION} (Ubuntu 24.04's own PHP is 8.3). It also carries newer builds of some system libraries; installing PHP upgrades the ones it needs."
         apt_install_if_missing ca-certificates curl gpg

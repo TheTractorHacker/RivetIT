@@ -113,17 +113,30 @@ chmod +x "${d}/bin/apt-cache" "${d}/bin/apt-get"
 export SIM="${d}/sim" NON_INTERACTIVE=1
 run_install() {
     bash -c 'set -euo pipefail
-        die() { echo "DIE $*"; exit 1; }; info() { :; }; warn() { :; }; success() { :; }; announce() { :; }
+        die() { echo "DIE $*"; exit 1; }; info() { :; }; warn() { echo "WARN $*"; }; success() { :; }; announce() { :; }
         source "$1"; source "$2"; eval "$3"
-        package_installed() { [[ "$1" != nginx && "$1" != php* ]]; }
+        package_installed() { [[ "$1" != nginx && ( "$1" != php* || -n "${PHP_INSTALLED:-}" ) ]]; }
         ensure_service() { :; }; service_is_active() { return 0; }
-        PHP_VERSION=8.5 OS_ID=ubuntu OS_CODENAME="$4" REQUIRED_BASE_PACKAGES=(nginx) REQUIRED_PHP_PACKAGES=(php8.5-fpm)
-        install_packages' _ "${repo}/deploy/lib/pkg_guard.sh" "${repo}/deploy/lib/php_repo.sh" "$(fn check_packages; fn apt_install_if_missing; fn install_packages)" "$1" 2>&1
+        PHP_VERSION=8.5 OS_ID="${5}" OS_CODENAME="$4" REQUIRED_BASE_PACKAGES=(nginx) REQUIRED_PHP_PACKAGES=(php8.5-fpm)
+        install_packages' _ "${repo}/deploy/lib/pkg_guard.sh" "${repo}/deploy/lib/php_repo.sh" "$(fn check_packages; fn apt_install_if_missing; fn install_packages)" "$1" "${2:-ubuntu}" 2>&1
 }
 system; : > "${SIM}"; out="$(run_install noble)"; is "install.sh on 24.04 adds the source and installs PHP" "$?" 0
 has "PHP is installed without removals" "$(cat "${CALLS}")" "apt-get install -y --no-remove nginx php8.5-fpm"
 system; out="$(run_install resolute)"; is "install.sh on 26.04 without PHP stops" "$?" 1
 is "and adds nothing" "$(grep -c '^curl\|^dpkg' "${CALLS}")$([[ -e "${src}" ]] && echo yes || echo no)" 0no
+# ---- any other system: goes on only when PHP is already there, and never gets a repository
+for os in "jammy ubuntu" "trixie debian"; do
+    read -r code id <<<"${os}"
+    system; out="$(run_install "${code}" "${id}")"; is "${id} ${code} without PHP stops" "$?" 1
+    has "naming what is missing" "${out}" "missing: php8.5-fpm"
+    is "before anything is installed or added (${code})" "$(grep -cE '^(curl|dpkg)|^apt-get (install|-s)' "${CALLS}")$([[ -e "${src}" ]] && echo yes || echo no)" 0no
+    system; out="$(PHP_INSTALLED=1 run_install "${code}" "${id}")"; is "${id} ${code} with PHP installed goes on" "$?" 0
+    has "and says it is not tested" "${out}" "NOT TESTED"
+    has "and that updates are the owner's job" "${out}" "keeping PHP updated is your job"
+    is "no repository is added (${code})" "$(grep -cE '^(curl|dpkg)|add-apt' "${CALLS}")$([[ -e "${src}" ]] && echo yes || echo no)" 0no
+done
+system; out="$(PHP_INSTALLED=1 run_install noble)"; is "24.04 gets no such notice" "$(grep -c 'NOT TESTED' <<<"${out}")" 0
+
 system; echo "Remv something [1]" > "${d}/sim.after"
 cat > "${d}/bin/apt-get" <<'STUB'
 #!/usr/bin/env bash

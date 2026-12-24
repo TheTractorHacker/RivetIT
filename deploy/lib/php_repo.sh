@@ -62,6 +62,20 @@ php_repo_frozen_notice() {
     php_repo_ppa_commands "$1" >&2
 }
 
+# php_repo_tested_system OS_ID CODENAME: the releases this installer is tested on.
+php_repo_tested_system() { [[ "$1" == ubuntu && ( "$2" == noble || "$2" == resolute ) ]]; }
+
+# php_repo_untested_system PACKAGE...: any other system goes on only when every PHP package is already installed, or offered by the sources
+# the owner configured. No repository is added there. Uses the caller's package_installed().
+php_repo_untested_system() {
+    local p missing=""
+    for p in "$@"; do
+        package_installed "${p}" || apt-cache show "${p}" >/dev/null 2>&1 || missing+="${missing:+ }${p}"
+    done
+    [[ -z "${missing}" ]] || die "This system is not Ubuntu 24.04 or 26.04 and PHP ${PHP_VERSION:-8.5} is not there (missing: ${missing}). Install it from a source you trust, then run the installer again, or use Ubuntu 26.04 or 24.04. No repository was added."
+    warn "This system is not Ubuntu 24.04 or 26.04 and is NOT TESTED. PHP ${PHP_VERSION:-8.5} is already there, so the install goes on; no PHP repository is added, and keeping PHP updated is your job."
+}
+
 # php_repo_require_sury OS_ID CODENAME: stops unless this is a system packages.sury.org is added on. Called before anything is changed for it.
 php_repo_require_sury() {
     [[ "$2" != resolute ]] || die "Ubuntu 26.04 has PHP ${PHP_VERSION:-8.5} in its own repositories, but apt does not offer it here. Check this server's Ubuntu sources and run 'apt-get update'. No third-party repository is added on 26.04."

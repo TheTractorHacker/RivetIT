@@ -151,8 +151,11 @@ RivetIT needs **MariaDB 10.6 or newer**. MySQL (and Percona) do not work: the da
 
 Ubuntu 26.04 ships PHP 8.5 and Ubuntu fixes it: add no third-party source there. Ubuntu 24.04 ships PHP 8.3, which is too old, so PHP 8.5
 comes from [packages.sury.org/php](https://packages.sury.org/php/); `deploy/install.sh` adds it there, after checking the signing key
-(`15058500A0235D97F5D10063B188E2B695BD4743`). That repository also carries newer builds of some system libraries (for example libpcre2),
-so `apt upgrade` lists more than PHP.
+(`15058500A0235D97F5D10063B188E2B695BD4743`). Its keyring package also adds its key system-wide (`/etc/apt/trusted.gpg.d/`), and the repository upgrades some system libraries (for
+example libpcre2), so `apt upgrade` lists more than PHP.
+
+Other systems (22.04, Debian and so on) are not tested. The installer goes on there only when PHP 8.5 and its extensions are already
+installed or offered by the sources you configured; it adds no repository, and keeping PHP updated is your job.
 
 **`ppa:ondrej/php` is frozen and gets no more PHP security updates.** Its packages moved to packages.sury.org. The installer, the Update page and `update_cli.php` say so on a server
 that still has it; nothing is switched for you. On 24.04:
