@@ -80,6 +80,7 @@ final class WebRoutes
             $e('config_dir', '^~', '/config/', 'Refuse the config folder.', 'Basic site security', 'security', $deny('/config/rivetit-route-check')),
             $e('tcpdf_tools', '^~', '/plugins/TCPDF/tools/', 'Refuse the TCPDF tools folder.', 'Basic site security', 'security', $deny('/plugins/TCPDF/tools/rivetit-route-check')),
             $e('api_v1_leaf_scripts', '~', '^/api/v1/.+/.+\.php$', 'The legacy per-resource API scripts must not be reachable; only the router is (pentest).', 'API', 'security', $deny('/api/v1/rivetit/route-check.php')),
+            $e('agent_instant', '=', '/api/v1/agent_instant', 'Instant Run now: the agents\' waiting requests go to the always-on service on a Unix socket, not to PHP (no probe: whether the service answers is shown on Administration > Endpoint agent).', 'Instant Run now', 'feature', self::NO_PROBE),
             $e('api_v1', '', '/api/v1/', 'API v1 clean URLs go to the front controller.', 'API', 'feature', self::NO_PROBE),
             $e('api_v2', '', '/api/v2/', 'API v2 clean URLs go to the front controller.', 'API', 'feature', self::NO_PROBE),
             $e('htaccess', '~', '/\.ht', 'Never serve .htaccess and friends.', 'Basic site security', 'security', self::NO_PROBE),

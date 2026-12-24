@@ -237,6 +237,7 @@ if (isset($_POST['rmm_module_switch'])) {
             ea_flash_result($p);
         }
     }
+    rivetRmmInstantSync($rmm, $mysqli);   // switched off, or a preset without it: end the held connections
     if (!$rmm->syncState() && rivetRmmStateDir() !== null) {
         flash_alert('The module state file could not be written (' . nullable_htmlentities((string) rivetRmmStateDir()) . '). Make that directory writable by the web server user, then save the switch again.', 'warning');
     }
@@ -245,7 +246,34 @@ if (isset($_POST['rmm_module_switch'])) {
 
 if (isset($_POST['save_feature_preset'])) {
     validateCSRFToken($_POST['csrf_token']);
-    ea_flash_result($ea_admin->applyFeaturePreset($ea_who, (string) ($_POST['feature_preset'] ?? '')));
+    $r = $ea_admin->applyFeaturePreset($ea_who, (string) ($_POST['feature_preset'] ?? ''));
+    rivetRmmInstantSync($rmm, $mysqli);
+    ea_flash_result($r);
+}
+
+// Instant "Run now" (docs/INSTANT_RUN.md): the `instant_jobs` switch, off by default. Administrator only (admin/post.php), CSRF-checked, saved and audited by RivetCore.
+// The switch starts nothing on the server: the service and the web route are set up there, as root.
+if (isset($_POST['save_instant_delivery'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    $cur = $rmm->readModel()->settingsSummary();
+    $want = !empty($_POST['feature_instant_jobs']);
+    if ($want === !empty($cur['features']['instant_jobs'])) {
+        flash_alert('No change to save.', 'info');
+        redirect();
+    }
+    if ($want && empty($cur['features']['jobs'])) {
+        flash_alert('Jobs are switched off, so there is nothing to deliver. Nothing was saved.', 'error');
+        redirect();
+    }
+    $features = $cur['features'];
+    $features['instant_jobs'] = $want;
+    $r = $ea_admin->saveSettings($ea_who, ['features_json' => $features]);
+    if ($r->ok) {
+        rivetRmmInstantSync($rmm, $mysqli);
+        $rmm->syncState();
+        logAction('Endpoint Agent', 'Instant Run Now ' . ($want ? 'Enabled' : 'Disabled'), "$session_name switched instant Run now " . ($want ? 'on' : 'off'));
+    }
+    ea_flash_result($r, 'Instant Run now is ' . ($want ? 'on. Agents connect after their next check-in.' : 'off.'));
 }
 
 // Live preview of the check options (RivetIT 26.10.53): builds and validates the list exactly as Save does, answers JSON, saves nothing. Administrator only (admin/post.php), CSRF-checked.

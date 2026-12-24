@@ -13,6 +13,7 @@
 
 require_once __DIR__ . '/event_bus.php';   // rivetCoreDb(), rivetWebhookUrlPolicy()
 require_once __DIR__ . '/rmm_longpoll_guard.php';   // rivetRmmRawAuthorization()
+require_once __DIR__ . '/rmm_instant.php';   // instant "Run now": rivetRmmInstantDir()
 
 use ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy;
 use ITFlow\Core\Adapter\Endpoint\EndpointAssets;
@@ -64,6 +65,8 @@ function rivetRmmModule($mysqli = null): RmmModule
         'allow_linux' => (defined('EA_ALLOW_NON_WINDOWS') && EA_ALLOW_NON_WINDOWS === true) || \ITFlow\Platform\PlatformSettings::bool($mysqli, 'rmm_allow_linux'),
         'host_fallback' => (string) ($GLOBALS['config_base_url'] ?? ''),
         'client_label' => 'department',
+        // Instant "Run now": only when root set the service up for this folder (docs/INSTANT_RUN.md); the `instant_jobs` switch is separate and off by default.
+        'instant_dir' => rivetRmmInstantDir($root),
         // RivetCore 1.0.0-rc.10 (RMM Phase 3): who delivers escalation notices (in-app and email to people, a ticket for a critical alert). Housekeeping, run by cron,
         // calls it; without it a due step would stay due and never be recorded as sent.
         'escalation' => new EndpointEscalation($mysqli),

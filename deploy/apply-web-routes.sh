@@ -33,7 +33,7 @@ fi
 #     it can only print text to a pipe root holds, never write anywhere;
 #   - root treats everything that text contains as UNTRUSTED INPUT: it is checked by the validator embedded in THIS file
 #     (a strict allow-list: only the directives the routes use; no include of other paths, no load_module, lua*, perl*, js_*,
-#     proxy_pass, alias or root; a vhost may differ from the installed one only by registry-defined location blocks and the
+#     proxy_pass (but for the one exact instant-delivery location), alias or root; a vhost may differ from the installed one only by registry-defined location blocks and the
 #     managed block);
 #   - root then shows you the diff and asks you to confirm it, takes the backup, writes, runs nginx -t, reloads, and rolls
 #     everything back on any failure. This script sources and executes no other file from the app tree.
@@ -357,9 +357,34 @@ HDRS = {'Cache-Control', 'Strict-Transport-Security', 'Permissions-Policy', 'X-C
         'X-Frame-Options', 'Content-Disposition', 'Pragma'}
 TRY = re.compile(r'^(\$uri/?|=40[34]|/api/v[12]/index\.php\?\$query_string|\$fastcgi_script_name)$')
 
+# Instant "Run now": the ONE place a request may be handed to something other than PHP. The whole block must be exactly this (directive for directive), so
+# proxy_pass stays refused everywhere else and the target is one fixed local Unix socket, never an address or a variable.
+INSTANT_KEY = '= /api/v1/agent_instant'
+INSTANT_BODY = [
+    ('proxy_pass', ['http://unix:/run/rivetit-instant/agents.sock']),
+    ('proxy_http_version', ['1.1']),
+    ('proxy_set_header', ['Connection', '']),
+    ('proxy_set_header', ['Authorization', '$http_authorization']),
+    ('proxy_pass_request_body', ['off']),
+    ('proxy_set_header', ['Content-Length', '']),
+    ('client_max_body_size', ['1k']),
+    ('proxy_connect_timeout', ['2s']),
+    ('proxy_read_timeout', ['70s']),
+    ('proxy_next_upstream', ['off']),
+    ('proxy_buffer_size', ['4k']),
+    ('proxy_buffers', ['2', '4k']),
+    ('proxy_busy_buffers_size', ['4k']),
+    ('keepalive_timeout', ['10s']),
+    ('access_log', ['off']),
+]
+
 def check(nd, parent, errs):
     name, args, ch = nd
     def bad(msg): errs.append('%s: %s' % (safe(name), msg))
+    if parent == '' and loc_key(nd) == INSTANT_KEY:
+        if args != ['=', '/api/v1/agent_instant'] or ch is None or [(n, a) for (n, a, c) in ch] != INSTANT_BODY or any(c is not None for (n, a, c) in ch):
+            bad('the instant delivery location must be exactly the shipped block')
+        return
     if parent == 'types':
         if not re.match(r'^[a-z]+/[A-Za-z0-9.+-]+$', name) or ch is not None or not all(re.match(r'^[a-z0-9]+$', a) for a in args):
             bad('not a plain mime mapping')

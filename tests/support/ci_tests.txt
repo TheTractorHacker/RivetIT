@@ -632,3 +632,6 @@ tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php
 tests/it_report_unassigned_test.php
 tests/rmm_agent_update_one.php
+tests/instant_run.php
+tests/deploy_instant_delivery.sh
+tests/instant_run_live.php
