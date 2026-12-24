@@ -14,7 +14,7 @@ echo "$me" > "$T/web-user"
 echo "user $me;" > "$T/nginx.conf"
 run() {   # run ARGS... (the web-user record and "root" ownership are the test's own)
     env RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_TRUSTED_DIR="$T/dest" RIVETIT_UNIT_DIR="$T/units" \
-        RIVETIT_NGINX_CONF="${NGINX_CONF_T:-$T/nginx.conf}" RIVETIT_WEB_USER_FILE="$T/web-user" bash "$T/tools/install-instant-delivery.sh" "$@" >"$T/log" 2>&1
+        RIVETIT_NGINX_CONF="${NGINX_CONF_T:-$T/nginx.conf}" RIVETIT_WEB_USER_FILE="$T/web-user" RIVETIT_SYSTEMCTL="${SYSTEMCTL_T:-true}" bash "$T/tools/install-instant-delivery.sh" "$@" >"$T/log" 2>&1
 }
 chmod -R go-w "$T"
 run --app-dir="$T/app"; ok $? "installs"
@@ -25,5 +25,15 @@ run --app-dir="$T/app2"; [[ $? -ne 0 ]] && grep -q 'already belongs' "$T/log"; o
 run --app-dir="$T/app/../app"; [[ $? -ne 0 ]]; ok $? "a path with .. is refused"
 run --app-dir="$T/a b"; [[ $? -ne 0 ]]; ok $? "a path with a space is refused"
 echo "user daemon;" > "$T/other.conf"; NGINX_CONF_T="$T/other.conf" run --app-dir="$T/app"; [[ $? -ne 0 ]] && grep -q 'gpasswd' "$T/log"; ok $? "nginx under an account that cannot enter the directory is refused, with the command"
+# a service that does not start: nothing is left, and the next run sets it up
+printf '#!/bin/sh\necho "$*" >> "%s/sc.log"\n[ "$1" = "$(cat "%s/sc.fail")" ] && exit 1\nexit 0\n' "$T" "$T" > "$T/systemctl"; chmod 0755 "$T/systemctl"
+for step in enable restart is-active; do
+    echo "$step" > "$T/sc.fail"; : > "$T/sc.log"
+    SYSTEMCTL_T="$T/systemctl" run --app-dir="$T/app"
+    [[ $? -ne 0 && ! -e "$u" && ! -e "$T/dest/instant.conf" ]] && grep -q '^disable --now' "$T/sc.log" && [[ -z "$(ls "$T/dest" "$T/units" | grep '\.new$')" ]]
+    ok $? "a failing '$step' leaves no unit, no record and nothing enabled"
+done
+echo none > "$T/sc.fail"; SYSTEMCTL_T="$T/systemctl" run --app-dir="$T/app"
+[[ $? -eq 0 && -f "$u" && "$(cat "$T/dest/instant.conf")" == "app_dir=$T/app" ]] && ! grep -q 'disable' <(tail -n 3 "$T/sc.log"); ok $? "running it again sets it up"
 run --remove; [[ $? -eq 0 && ! -e "$u" && ! -e "$T/dest/instant.conf" ]]; ok $? "--remove takes the unit and the record away"
 exit $fail

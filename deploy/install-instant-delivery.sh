@@ -34,9 +34,10 @@ DEST="/usr/local/lib/rivetit"
 UNIT_DIR="/etc/systemd/system"
 NGINX_CONF="/etc/nginx/nginx.conf"
 TEST=0
-# Test hook only (never as root): private folders, and systemd is not called.
+SYSTEMCTL=systemctl
+# Test hook only (never as root): private folders, and systemd is not called (or a stand-in is).
 if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then
-    TEST=1; DEST="${RIVETIT_TRUSTED_DIR:?}"; UNIT_DIR="${RIVETIT_UNIT_DIR:?}"; NGINX_CONF="${RIVETIT_NGINX_CONF:?}"
+    TEST=1; DEST="${RIVETIT_TRUSTED_DIR:?}"; UNIT_DIR="${RIVETIT_UNIT_DIR:?}"; NGINX_CONF="${RIVETIT_NGINX_CONF:?}"; SYSTEMCTL="${RIVETIT_SYSTEMCTL:-true}"
 fi
 UNIT="rivetit-instant.service"
 RECORD="${DEST}/instant.conf"
@@ -57,14 +58,14 @@ if [[ "${MODE}" == "status" ]]; then
     app="$(recorded)"
     if [[ -z "${app}" || ! -f "${UNIT_DIR}/${UNIT}" ]]; then echo "Instant Run now is not set up on this server."; exit 0; fi
     echo "Set up for ${app}."
-    [[ "${TEST}" -eq 1 ]] || systemctl is-active "${UNIT}" || true
+    "${SYSTEMCTL}" is-active "${UNIT}" || true
     exit 0
 fi
 
 if [[ "${MODE}" == "remove" ]]; then
-    [[ "${TEST}" -eq 1 ]] || systemctl disable --now "${UNIT}" >/dev/null 2>&1 || true
+    "${SYSTEMCTL}" disable --now "${UNIT}" >/dev/null 2>&1 || true
     rm -f -- "${UNIT_DIR:?}/${UNIT:?}" "${RECORD:?}"
-    [[ "${TEST}" -eq 1 ]] || systemctl daemon-reload
+    "${SYSTEMCTL}" daemon-reload
     success "The instant Run now service was removed. Agents use their check-ins. The web route stays and answers 502 to anything that asks."
     exit 0
 fi
@@ -97,16 +98,28 @@ template="${SCRIPT_DIR}/templates/${UNIT}"
 unit="$(<"${template}")"
 unit="${unit//@USER@/${WEB_USER}}"; unit="${unit//@GROUP@/${WEB_GROUP}}"; unit="${unit//@PHP@/${PHP_BIN}}"; unit="${unit//@APP_DIR@/${APP}}"
 install -d -m 0755 "${DEST}" "${UNIT_DIR}"
+# All or nothing from here: a run that does not finish leaves no unit (enabled or running) and no record, so --status is right and running it again starts clean.
+undo_unfinished() {
+    [[ "${DONE}" -eq 0 ]] || return 0
+    "${SYSTEMCTL}" disable --now "${UNIT}" >/dev/null 2>&1 || true
+    rm -f -- "${UNIT_DIR:?}/${UNIT:?}" "${UNIT_DIR:?}/${UNIT:?}.new" "${RECORD:?}" "${RECORD:?}.new"
+    "${SYSTEMCTL}" daemon-reload || true
+    warn "The instant Run now service was not set up; nothing of it is left. Fix what is reported above and run this again."
+}
+DONE=0
+register_exit_hook undo_unfinished   # common.sh has the one EXIT trap
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 printf '%s\n' "${unit}" > "${UNIT_DIR}/${UNIT}.new"; chmod 0644 "${UNIT_DIR}/${UNIT}.new"; mv -f "${UNIT_DIR}/${UNIT}.new" "${UNIT_DIR}/${UNIT}"
-if [[ "${TEST}" -eq 0 ]]; then
-    systemctl daemon-reload
-    systemctl enable "${UNIT}" >/dev/null 2>&1 || die "Could not enable ${UNIT}."
-    systemctl restart "${UNIT}" || die "Could not start ${UNIT}. See: journalctl -u rivetit-instant"
-    sleep 2
-    systemctl is-active --quiet "${UNIT}" || die "${UNIT} did not stay up. See: journalctl -u rivetit-instant"
-fi
+"${SYSTEMCTL}" daemon-reload
+"${SYSTEMCTL}" enable "${UNIT}" >/dev/null 2>&1 || die "Could not enable ${UNIT}."
+"${SYSTEMCTL}" restart "${UNIT}" || die "Could not start ${UNIT}. See: journalctl -u rivetit-instant"
+[[ "${TEST}" -eq 1 ]] || sleep 2
+"${SYSTEMCTL}" is-active --quiet "${UNIT}" || die "${UNIT} did not stay up. See: journalctl -u rivetit-instant"
 # The application reads this to know the service is its own.
 printf 'app_dir=%s\n' "${APP}" > "${RECORD}.new"; chmod 0644 "${RECORD}.new"; mv -f "${RECORD}.new" "${RECORD}"
+DONE=1
 success "The instant Run now service is running as ${WEB_USER} for ${APP}."
 info "Next, as root (nginx was not changed): ${DEST}/deploy/apply-web-routes.sh --domain <your domain> --dry-run   then again with the --yes-diff-sha it prints."
 info "Then switch it on in the app: Administration > Endpoint agent, Instant Run now."
