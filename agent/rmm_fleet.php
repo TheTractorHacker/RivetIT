@@ -29,6 +29,7 @@ $rmm_filters = [
     'status' => (string) ($_GET['status'] ?? ''),
     'q' => trim((string) ($_GET['q'] ?? '')),
     'ring' => (string) ($_GET['ring'] ?? ''),
+    'version' => is_string($_GET['version'] ?? null) && preg_match('/^[0-9A-Za-z.+_-]{1,40}$/', $_GET['version']) ? $_GET['version'] : '',
     'page' => (int) ($_GET['page'] ?? 1),
     // RivetCore 1.0.0-rc.9 filters (tag name, group id, software name) and the Outdated software card's question (name, oldest acceptable version)
     'tag' => is_string($_GET['tag'] ?? null) ? trim($_GET['tag']) : '',

@@ -13474,3 +13474,18 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.258'");
         }
     }
+
+    if ($rivetit_db_version() == '2.6.258') {
+        // DB 2.6.259: a fresh installation kept the pre-Linux unique key on agent releases (version, ring, CPU) next to the one with the operating system: db.sql already
+        // has the new key and the 2.6.146 step added the old one again. Publishing a Linux build then overwrote the Windows release of the same version and ring, so
+        // Windows computers were offered the Linux file. Drop the old key, and switch off any release already overwritten that way.
+        $has_release_key = static fn (string $key): bool => mysqli_num_rows(mysqli_query($mysqli, "SHOW INDEX FROM `endpoint_agent_releases` WHERE Key_name = '$key'")) > 0;
+        if ($has_release_key('uniq_version_ring_arch_os')) {
+            if ($has_release_key('uniq_version_ring_arch')) {
+                mysqli_query($mysqli, "ALTER TABLE `endpoint_agent_releases` DROP INDEX `uniq_version_ring_arch`");
+            }
+            mysqli_query($mysqli, "UPDATE `endpoint_agent_releases` r JOIN `endpoint_agent_binaries` b ON b.binary_id = r.binary_id SET r.active = 0 WHERE r.os <> b.os");
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.259'");
+        }
+    }
+
