@@ -35,6 +35,9 @@ sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <your domain> --
 Then, in the app: **Administration > Endpoint agent > Instant Run now**, switch it on and save. Agents connect after
 their next check-in; the card then says **On**.
 
+If the installer stops with an error after it began, it takes its unit and record away again: fix what it names and
+run it once more.
+
 Check: `sudo /usr/local/lib/rivetit/deploy/install-instant-delivery.sh --status`, `journalctl -u rivetit-instant`.
 Remove: `sudo /usr/local/lib/rivetit/deploy/install-instant-delivery.sh --remove`.
 
