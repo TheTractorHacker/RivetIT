@@ -147,6 +147,58 @@ RivetIT needs **MariaDB 10.6 or newer**. MySQL (and Percona) do not work: the da
 4. Install MariaDB on a **new** server (installing it over MySQL replaces MySQL). Create the database (`CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`) and an account with the rights `deploy/install.sh` grants (its `GRANT` lines), then load the dump: `mariadb <database> < rivetit-mariadb.sql`.
 5. Point `config.php` at the new server, start the web server and cron, sign in, open a few records and a stored password, then run the update.
 
+## PHP package source
+
+Ubuntu 26.04 ships PHP 8.5 and Ubuntu fixes it: add no third-party source there. Ubuntu 24.04 ships PHP 8.3, which is too old, so PHP 8.5
+comes from [packages.sury.org/php](https://packages.sury.org/php/); `deploy/install.sh` adds it there through the publisher's
+keyring package, after checking that the package's key files hold only the signing key `15058500A0235D97F5D10063B188E2B695BD4743`.
+That check is about the keys only: installing the package runs its scripts as root, so what you trust is HTTPS to packages.sury.org.
+Its keyring package also adds its key system-wide (`/etc/apt/trusted.gpg.d/`), and the repository upgrades some system libraries (for
+example libpcre2), so `apt upgrade` lists more than PHP.
+
+Other systems (22.04, Debian and so on) are not tested. The installer goes on there only when PHP 8.5 and its extensions are already
+installed or offered by the sources you configured; it adds no repository, and keeping PHP updated is your job.
+
+**`ppa:ondrej/php` is frozen and gets no more PHP security updates.** Its packages moved to packages.sury.org. The installer, the Update page and `update_cli.php` say so on a server
+that still has it; nothing is switched for you. On 24.04:
+
+```bash
+sudo apt update
+sudo apt install debsuryorg-repository-php
+sudo add-apt-repository --remove ppa:ondrej/php
+sudo apt update
+sudo apt upgrade      # read the list before you answer yes
+sudo systemctl restart php8.5-fpm
+```
+
+On 26.04, if the PPA was added: `sudo add-apt-repository --remove ppa:ondrej/php && sudo apt update`. Packages already installed from the
+PPA stay until Ubuntu's version is newer (`apt policy php8.5-fpm` shows which one is installed).
+
+To add the source to a 24.04 server by hand (not needed after `deploy/install.sh`, or after the commands above). Paste it into a root
+shell; it adds no source when the download or the key check fails, or when `php.sources` already exists:
+
+```bash
+apt-get update && apt-get install ca-certificates curl gpg
+d=$(mktemp -d)
+want=15058500A0235D97F5D10063B188E2B695BD4743
+if [ -e /etc/apt/sources.list.d/php.sources ]; then
+    echo "STOPPED: /etc/apt/sources.list.d/php.sources already exists; it was not changed. Look at it first."
+elif curl -fsSL --proto '=https' --proto-redir '=https' -o "$d/keyring.deb" https://packages.sury.org/debsuryorg-archive-keyring.deb &&
+     dpkg-deb -x "$d/keyring.deb" "$d/x" && [ -f "$d/x/usr/share/keyrings/debsuryorg-archive-keyring.gpg" ] &&
+     ( find "$d/x/usr/share/keyrings" "$d/x/etc/apt/trusted.gpg.d" ! -type d 2>/dev/null | while read -r f; do
+           [ ! -L "$f" ] && [ "$(gpg --homedir "$d" --show-keys --with-colons "$f" |
+               awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')" = "$want" ] || exit 1
+       done ) &&
+     dpkg -i "$d/keyring.deb"; then
+    printf 'Types: deb\nURIs: https://packages.sury.org/php/\nSuites: noble\nComponents: main\nSigned-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg\n' \
+        > /etc/apt/sources.list.d/php.sources && echo "Source added."
+else
+    echo "STOPPED: the download, the key check or the package install failed; no source was added."
+fi
+rm -rf "$d"
+apt-get update
+```
+
 ## 4. Backup & disaster recovery
 
 **Two independent backup systems exist. Knowing which one you're restoring matters — they use different
