@@ -1,9 +1,8 @@
 <?php
-declare(strict_types=1);
 // Update App on a server too slow for git, a download that fails, files rewritten under vendor/, and device lists above 500.
 // A stand-in "git" early in PATH delays one command at a time. Temporary repositories only, no database.
-if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/support/test_bootstrap.php';
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 define('UPDATE_CHECK_GIT_SECONDS', 1);
 define('UPDATE_FETCH_SECONDS', 1);
 require_once __DIR__ . '/../includes/branding.php';
