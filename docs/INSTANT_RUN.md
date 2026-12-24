@@ -38,6 +38,9 @@ their next check-in; the card then says **On**.
 Check: `sudo /usr/local/lib/rivetit/deploy/install-instant-delivery.sh --status`, `journalctl -u rivetit-instant`.
 Remove: `sudo /usr/local/lib/rivetit/deploy/install-instant-delivery.sh --remove`.
 
+While the switch is off, a routes file without this route counts as up to date, so updating RivetIT shows no routes
+warning on a server that does not use the feature.
+
 Nothing applies these by itself: the automatic tool refresh only copies the new tools, and `update.sh` only restarts an
 already installed service and shows the routes diff. No page of the app can run any of it.
 
