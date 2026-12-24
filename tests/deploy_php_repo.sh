@@ -5,6 +5,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="${here}/.."
+. "${here}/support/test_env.sh"   # tests/redis_isolation_scan.php: a test that runs php never reaches the live Redis
 d="$(mktemp -d)"
 trap 'rm -rf "${d}"' EXIT
 fail=0
