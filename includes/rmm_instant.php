@@ -55,7 +55,9 @@ function rivetRmmInstantState(array $health, bool $routeApplied): array
     if ($health['state'] === 'not_set_up') {
         return $state('Not reachable', 'warning', 'Jobs are delivered at the next check-in.', 'The service has not been set up on this server for this installation. See the steps below.');
     }
-    if (!$routeApplied) {
+    // A connected agent proves the route; the installed file is only a hint for a server where none has arrived (nginx may be managed another way).
+    // (With the service stopped, that is the thing to say: Core's own detail below.)
+    if (!$routeApplied && $health['connected'] === 0 && $health['state'] !== 'not_running') {
         return $state('Not reachable', 'warning', 'Jobs are delivered at the next check-in.', 'The web server does not forward /api/v1/agent_instant to the service yet. Apply the web server routes (step 2 below).');
     }
     if (in_array($health['state'], ['working', 'waiting', 'full'], true)) {

@@ -38,7 +38,9 @@ $h = static fn (string $s, int $n = 0): array => ['state' => $s, 'summary' => ''
 foreach (['off' => 'Off', 'not_set_up' => 'Not reachable', 'not_running' => 'Not reachable', 'not_reachable' => 'Not reachable', 'waiting' => 'On', 'working' => 'On', 'full' => 'On'] as $state => $label) {
     $ok(rivetRmmInstantState($h($state), true)['label'] === $label, "state $state shows $label");
 }
-$ok(rivetRmmInstantState($h('working', 3), false)['label'] === 'Not reachable', 'route missing: not reachable');
+$ok(rivetRmmInstantState($h('waiting'), false)['label'] === 'Not reachable', 'route missing and no agent yet: not reachable');
+$ok(rivetRmmInstantState($h('working', 3), false)['label'] === 'On', 'connected agents prove the route, whatever the installed file says');
+$ok(rivetRmmInstantState($h('not_running'), false)['detail'] === 'why', 'service stopped: that is what the card says, not the route');
 $ok(rivetRmmInstantState($h('off'), false)['label'] === 'Off', 'off stays off without the route');
 
 // ---- the root-side validator
