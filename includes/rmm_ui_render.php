@@ -676,6 +676,16 @@ function rivetRmmUiChecksCard(array $vm): string
     return rivetRmmUiCard('Checks', 'heartbeat', $table, 'success', $head, true, 'rmm-checks');
 }
 
+/** Update ring and "update this computer" (includes/rmm_update_ui.php); the view model carries it only for an administrator. */
+function rivetRmmUiUpdateCard(array $vm): string
+{
+    if (empty($vm['agent_update'])) {
+        return '';
+    }
+
+    return '<div class="col-lg-6">' . rivetRmmAgentUpdateCard($vm['agent_update'], (int) $vm['device_id'], (string) $vm['hostname'], (string) ($_SESSION['csrf_token'] ?? '')) . '</div>';
+}
+
 /** @param string $performanceHtml the Metrics partial's output, or '' */
 function rivetRmmUiOverview(array $vm, string $performanceHtml, string $performanceNote): string
 {
@@ -688,7 +698,7 @@ function rivetRmmUiOverview(array $vm, string $performanceHtml, string $performa
     } elseif ($performanceNote !== '') {
         $o .= '<h6 class="ifm-family mt-3">Performance</h6><div class="card card-dark mb-3"><div class="card-body">' . $performanceNote . '</div></div>';
     }
-    $o .= '<div class="row mt-2">' . rivetRmmUiAlertsCard($vm) . rivetRmmUiRemoteCard($vm) . rivetRmmUiAutomationCard($vm) . rivetRmmUiMoveCard($vm) . '</div>' . rivetRmmUiChecksCard($vm);
+    $o .= '<div class="row mt-2">' . rivetRmmUiAlertsCard($vm) . rivetRmmUiRemoteCard($vm) . rivetRmmUiUpdateCard($vm) . rivetRmmUiAutomationCard($vm) . rivetRmmUiMoveCard($vm) . '</div>' . rivetRmmUiChecksCard($vm);
 
     return $o;
 }
@@ -1307,6 +1317,10 @@ function rivetRmmUiFleetPage(array $f, string $csrf, ?array $installer = null, ?
     $filter .= '</select><label class="visually-hidden" for="rmm-f-ring">Ring</label><select class="form-select form-select-sm w-auto" id="rmm-f-ring" name="ring"><option value="">Any ring</option>';
     foreach (['stable', 'pilot'] as $v) {
         $filter .= '<option value="' . $v . '"' . (($f['filters']['ring'] ?? '') === $v ? ' selected' : '') . '>' . ucfirst($v) . '</option>';
+    }
+    $filter .= '</select><label class="visually-hidden" for="rmm-f-version">Agent version</label><select class="form-select form-select-sm w-auto" id="rmm-f-version" name="version"><option value="">Any agent version</option>';
+    foreach (array_keys($f['versions']) as $v) {
+        $filter .= '<option value="' . rmmH($v) . '"' . (($f['filters']['version'] ?? '') === (string) $v ? ' selected' : '') . '>' . rmmH($v) . '</option>';
     }
     $filter .= '</select>';
     if ($f['tag_list'] !== []) {

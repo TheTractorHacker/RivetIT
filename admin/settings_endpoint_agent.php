@@ -1032,9 +1032,24 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
 <?php $eaTab('overview'); ?>
 <div class="card mb-3" id="devices">
     <div class="card-header"><h4 class="card-title mb-0">Devices</h4></div>
+    <?php
+    $devRing = in_array($_GET['dev_ring'] ?? null, ['stable', 'pilot'], true) ? $_GET['dev_ring'] : '';
+    $devVersion = is_string($_GET['dev_version'] ?? null) ? $_GET['dev_version'] : '';
+    $devVersions = array_values(array_unique(array_filter(array_map(static fn (array $d): string => (string) $d['agent_version'], $devices), 'strlen')));
+    usort($devVersions, static fn ($a, $b): int => version_compare($b, $a));
+    $devShown = array_values(array_filter($devices, static fn (array $d): bool => ($devRing === '' || $d['ring'] === $devRing) && ($devVersion === '' || (string) $d['agent_version'] === $devVersion)));
+    ?>
+    <form class="d-flex flex-wrap align-items-center gap-2 p-3 border-bottom" method="get" action="settings_endpoint_agent.php#devices" role="search" aria-label="Filter devices">
+        <label class="visually-hidden" for="dev_ring">Ring</label>
+        <select class="form-select form-select-sm w-auto" id="dev_ring" name="dev_ring"><option value="">Any ring</option><?php foreach (['stable' => 'Stable', 'pilot' => 'Pilot'] as $v => $l) { echo '<option value="' . $v . '"' . ($devRing === $v ? ' selected' : '') . '>' . $l . '</option>'; } ?></select>
+        <label class="visually-hidden" for="dev_version">Agent version</label>
+        <select class="form-select form-select-sm w-auto" id="dev_version" name="dev_version"><option value="">Any agent version</option><?php foreach ($devVersions as $v) { echo '<option value="' . $h($v) . '"' . ($devVersion === $v ? ' selected' : '') . '>' . $h($v) . '</option>'; } ?></select>
+        <button class="btn btn-sm btn-primary" type="submit">Filter</button>
+        <?php if ($devRing !== '' || $devVersion !== '') { ?><a class="btn btn-sm btn-outline-secondary" href="settings_endpoint_agent.php#devices">Clear</a><span class="small text-muted"><?= count($devShown) ?> of <?= count($devices) ?> devices</span><?php } ?>
+    </form>
     <div class="table-responsive"><table class="table table-sm table-striped align-middle mb-0">
         <thead><tr><th>Device</th><th>Status</th><th>Last check-in</th><th>Agent</th><th>Asset</th><th>Ring</th><th></th></tr></thead><tbody>
-        <?php foreach ($devices as $d) {
+        <?php foreach ($devShown as $d) {
             $gone = $d['revoked'] || $d['retired']; ?>
             <tr>
                 <td><a href="/agent/rmm_agent_device.php?device_id=<?= (int) $d['device_id'] ?>"><?= $h($d['hostname']) ?></a><div class="small text-muted">#<?= (int) $d['device_id'] ?>, <?= $h($clientName[(int) $d['client_id']] ?? '') ?></div></td>
@@ -1062,7 +1077,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
                     </form>
                 </td>
             </tr>
-        <?php } if (!$devices) { echo '<tr><td colspan="7" class="text-muted">No device has enrolled yet.</td></tr>'; } ?>
+        <?php } if (!$devShown) { echo '<tr><td colspan="7" class="text-muted">' . ($devices ? 'No device matches.' : 'No device has enrolled yet.') . '</td></tr>'; } ?>
     </tbody></table></div>
 </div>
 
