@@ -18,6 +18,7 @@
  * nullable_htmlentities() at the point it is printed; JavaScript consumers use textContent.
  */
 
+require_once __DIR__ . '/rmm_update_ui.php';
 require_once __DIR__ . '/rivet_time.php';
 require_once __DIR__ . '/rmm_bootstrap.php';
 require_once __DIR__ . '/rmm_mesh_push.php';   // rc.16: push the MeshCentral agent to an enrolled device (state, buttons, dialogs, the fleet's bulk dialog)
@@ -547,6 +548,8 @@ function rivetRmmUiPanel(\mysqli $mysqli, int $assetId, int $userId, ?int $devic
         'banners' => $banners,
         'match_reason_text' => (string) ($view['match_reason_text'] ?? ''),
         'update_state' => $view['update_state'] ?? null,
+        // Ring and "update this computer" card: administrators, approved active devices only.
+        'agent_update' => $perm['admin'] && $usable ? rivetRmmAgentUpdateModel($rmm, $dev) : null,
         'offered_release' => $view['offered_release'] ?? null,
         'coexistence_policy' => (string) ($cfg['coexistence_policy'] ?? ''),
     ];
@@ -619,8 +622,26 @@ function rivetRmmUiFleet(\mysqli $mysqli, int $userId, array $filters = [], ?int
     // items; $list['total']/pagination counts still include them (a rare, cosmetic over-count only a fleet that
     // actually enrolled a panel device would ever notice - filtering it out exactly would mean duplicating
     // Core's WHERE clause in this app, not worth it for a display-only quirk).
-    $list = $read->listDevices($listFilters, $visible, $perPage, ($page - 1) * $perPage);
-    $list['items'] = rivetRmmExcludePanelDevices($list['items']);
+    // Agent version filter: Core has none, so every matching device is read (500 at a time) and this page is cut from the matches.
+    $version = is_string($filters['version'] ?? null) ? $filters['version'] : '';
+    if ($version !== '') {
+        $match = [];
+        $off = 0;
+        do {
+            $chunk = $read->listDevices($listFilters, $visible, 500, $off);
+            foreach (rivetRmmExcludePanelDevices($chunk['items']) as $d) {
+                if ((string) $d['agent_version'] === $version) {
+                    $match[] = $d;
+                }
+            }
+            $off += 500;
+        } while ($off < $chunk['total']);
+        $list = ['items' => array_slice($match, ($page - 1) * $perPage, $perPage), 'total' => count($match)];
+        $listFilters['version'] = $version;
+    } else {
+        $list = $read->listDevices($listFilters, $visible, $perPage, ($page - 1) * $perPage);
+        $list['items'] = rivetRmmExcludePanelDevices($list['items']);
+    }
     $counts = $read->fleetCounts($visible);
 
     // Offline devices, oldest silence first within the page of ten.
@@ -656,7 +677,7 @@ function rivetRmmUiFleet(\mysqli $mysqli, int $userId, array $filters = [], ?int
             break;
         }
     }
-    ksort($byVersion);
+    uksort($byVersion, static fn ($a, $b): int => version_compare((string) $b, (string) $a));   // newest first; 0.10.0 is above 0.9.8
 
     // Clients (departments) by id, in one query.
     $clientIds = [];
