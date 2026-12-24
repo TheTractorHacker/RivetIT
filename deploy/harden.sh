@@ -69,6 +69,13 @@ if [[ -f "${SCRIPT_DIR}/lib/common.sh" ]]; then
     source "${SCRIPT_DIR}/lib/common.sh"
 fi
 
+# shellcheck source=lib/pkg_guard.sh
+if [[ -f "${SCRIPT_DIR}/lib/pkg_guard.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "${SCRIPT_DIR}/lib/pkg_guard.sh"
+fi
+command -v pkg_guard_apt >/dev/null 2>&1 || pkg_guard_apt() { die "deploy/lib/pkg_guard.sh is missing; no package was installed."; }
+
 command -v log      >/dev/null 2>&1 || log()      { printf '[*] %s\n' "$*"; }
 command -v success  >/dev/null 2>&1 || success()  { printf '[+] %s\n' "$*"; }
 command -v warn      >/dev/null 2>&1 || warn()      { printf '[!] %s\n' "$*" >&2; }
@@ -243,7 +250,8 @@ ensure_pkg() {
         log "Package already installed: $pkg"
         return 0
     fi
-    run_or_log "Installing package: $pkg" apt-get install -y "$pkg"
+    $DRY_RUN || pkg_guard_apt install -y "$pkg"
+    run_or_log "Installing package: $pkg" apt-get install -y --no-remove "$pkg"
 }
 
 # Copy $src to $dest (root:root, given mode), backing up an existing,

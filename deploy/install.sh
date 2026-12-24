@@ -37,6 +37,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/pkg_guard.sh
+source "${SCRIPT_DIR}/lib/pkg_guard.sh"
 # shellcheck source=./lib/version_check.sh
 source "${SCRIPT_DIR}/lib/version_check.sh"
 # shellcheck source=./lib/cron_manager.sh
@@ -582,29 +584,44 @@ setup_logging() {
 # ---------------------------------------------------------------------------
 # Step 1: packages
 # ---------------------------------------------------------------------------
+# check_packages PACKAGE...: what installing the missing ones would do, worked out before anything is installed (lib/pkg_guard.sh).
+check_packages() {
+    local pkg
+    local -a wanted=()
+    for pkg in "$@"; do
+        package_installed "${pkg}" || wanted+=("${pkg}")
+    done
+    [[ "${#wanted[@]}" -eq 0 ]] || pkg_guard_apt install -y "${wanted[@]}"
+}
+
 apt_install_if_missing() {
     local pkg missing=()
     for pkg in "$@"; do
         package_installed "${pkg}" || missing+=("${pkg}")
     done
     if [[ "${#missing[@]}" -gt 0 ]]; then
+        pkg_guard_apt install -y "${missing[@]}"
         info "Installing packages: ${missing[*]}"
         # One retry after refreshing the package lists: a mirror that rotated a package out (404) between the
         # earlier `apt-get update` and now makes the first attempt fail on an otherwise healthy box.
-        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"; then
+        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "${missing[@]}"; then
             warn "apt-get install failed; refreshing package lists and retrying once."
             apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "${missing[@]}"
         fi
     else
         info "Requested packages already installed, skipping apt-get install for: $*"
     fi
 }
 
-# RivetIT needs MariaDB (its database updates do not run on MySQL). Refused before apt: installing mariadb-server over a MySQL server
-# would replace it.
+# RivetIT needs MariaDB (its database updates do not run on MySQL). Refused before any package, repository or file is touched.
+# With --skip-dependencies nothing is installed, so only the server program on this machine is looked at.
 refuse_mysql_server() {
     local v="" d=""
+    if [[ "${SKIP_DEPENDENCIES}" -ne 1 ]]; then
+        pkg_guard_no_mysql "Use another server or a container without MySQL (Docker Compose, in README.md, runs MariaDB in its own container), or move to MariaDB first: docs/DEPLOYMENT.md, \"RivetIT needs MariaDB\"."
+        return 0
+    fi
     # MariaDB ships mariadbd; its version text can be set to anything, so the name is not judged when that is there
     { ! command -v mariadbd >/dev/null 2>&1 && [[ ! -x /usr/sbin/mariadbd ]]; } || return 0
     for d in "$(command -v mysqld || true)" /usr/sbin/mysqld /usr/local/mysql/bin/mysqld; do
@@ -617,15 +634,32 @@ install_packages() {
     info "Updating APT package index..."
     apt-get update -qq
 
+    # An installed MariaDB server is left out of the list, so it keeps its version.
+    local -a base=() first=()
+    mapfile -t base < <(pkg_guard_without_installed_mariadb "${REQUIRED_BASE_PACKAGES[@]}")
+    [[ "${#base[@]}" -eq "${#REQUIRED_BASE_PACKAGES[@]}" ]] || info "MariaDB is already installed: keeping it."
+    # Checked before any package or repository is added. PHP is part of it when the configured repositories have it.
+    first=("${base[@]}")
+    if apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then first+=("${REQUIRED_PHP_PACKAGES[@]}"); fi
+    check_packages "${first[@]}"
+
     if ! apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1; then
         warn "php${PHP_VERSION} packages are not available from the currently configured APT repositories (Ubuntu 24.04's default repos ship PHP 8.3)."
         announce "Adding the ondrej/php PPA (ppa:ondrej/php) to provide PHP ${PHP_VERSION} packages."
-        package_installed software-properties-common || apt-get install -y software-properties-common
+        if ! package_installed software-properties-common; then
+            pkg_guard_apt install -y software-properties-common
+            apt-get install -y --no-remove software-properties-common
+        fi
         add-apt-repository -y ppa:ondrej/php
         apt-get update -qq
+        if ! ( check_packages "${base[@]}" "${REQUIRED_PHP_PACKAGES[@]}" ); then
+            add-apt-repository -y --remove ppa:ondrej/php || warn "Could not remove ppa:ondrej/php again: run 'add-apt-repository --remove ppa:ondrej/php'."
+            apt-get update -qq || true
+            die "Stopped. The ppa:ondrej/php repository added a moment ago was removed again."
+        fi
     fi
 
-    apt_install_if_missing "${REQUIRED_BASE_PACKAGES[@]}" "${REQUIRED_PHP_PACKAGES[@]}"
+    apt_install_if_missing "${base[@]}" "${REQUIRED_PHP_PACKAGES[@]}"
 
     # Installing a package does not always start/enable it (and definitely
     # doesn't on a re-run where it was already installed) — make sure the
@@ -1711,12 +1745,14 @@ main() {
     fi
     validate_domain "${DOMAIN}"
 
+    # First of all: nothing, the root-owned copy of the tools included, is written on a server this cannot be installed on.
+    refuse_mysql_server
+
     # Bootstrap from a reviewed clone: validate it, copy deploy/ to the root-owned tooling dir and continue from that copy (review IR14/IR15).
     rivetit_bootstrap_root "${BASH_SOURCE[0]}" www-data 0 "$@"
     # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
     [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
-    refuse_mysql_server
 
     if [[ -z "${APP_DIR}" ]]; then
         APP_DIR="/var/www/${DOMAIN}"

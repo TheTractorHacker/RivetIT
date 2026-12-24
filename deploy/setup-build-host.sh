@@ -63,6 +63,11 @@ UNIT_DIR="/etc/systemd/system"
 TOKEN_RE='^rbh_[0-9a-f]{16}_[0-9a-f]{48}$'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/pkg_guard.sh
+if [[ -f "${SCRIPT_DIR}/lib/pkg_guard.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "${SCRIPT_DIR}/lib/pkg_guard.sh"
+fi
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SITE_URL="" HOST_NAME="" CORE_REPO="https://github.com/TheTractorHacker/rivet-core.git" ALLOWED_REFS="main v* agent-v*"
 WEB_USER="www-data" CHECK=0 UNINSTALL=0 PURGE_DOCKER=0 ROTATE=0 ALLOW_HTTP=0 NO_REGISTER=0 ASSUME_YES=0
@@ -153,6 +158,7 @@ if [ "${UNINSTALL}" -eq 1 ]; then
   if have_user; then run userdel -r "${BUILD_USER}" || run userdel "${BUILD_USER}" || true; fi
   note "removed: timer, units, ${OPT_DIR}, ${CONF}, user ${BUILD_USER} with its home"
   if [ "${PURGE_DOCKER}" -eq 1 ]; then
+    [ "${CHECK}" -eq 1 ] || PKG_GUARD_MAY_REMOVE=docker.io pkg_guard_apt purge -y docker.io
     run env DEBIAN_FRONTEND=noninteractive apt-get purge -y docker.io
     note "docker.io purged (images and containers under /var/lib/docker were not deleted)"
   else
@@ -184,7 +190,8 @@ command -v sha256sum >/dev/null 2>&1 || need_pkgs+=(coreutils)
 if [ "${#need_pkgs[@]}" -gt 0 ]; then
   command -v apt-get >/dev/null 2>&1 || die "missing: ${need_pkgs[*]}, and apt-get is not available. Install them with your package manager and run this again."
   info "Installing: ${need_pkgs[*]}"
-  run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${need_pkgs[@]}"
+  [ "${CHECK}" -eq 1 ] || pkg_guard_apt install -y --no-install-recommends "${need_pkgs[@]}"
+  run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove "${need_pkgs[@]}"
   note "installed packages: ${need_pkgs[*]}"
 else
   info "Docker, git, curl and python3 are already installed."
