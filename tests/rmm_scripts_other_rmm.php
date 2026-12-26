@@ -35,6 +35,13 @@ $ok(!str_contains(rivetRmmScrOtherRmmNote($sch, 'tok', false, '/x'), 'Include th
 $runNow = rivetRmmScrRunNowForm($sch, ['destructive' => 0], ['groups' => [$gid => 'Kiosks']], [$gid => ['name' => 'Kiosks', 'count' => 2]], 'tok');
 $ok(str_contains(html_entity_decode($runNow), '2 computers, 1 of them managed by another RMM'), 'Run now names both computers');
 
+// the Run dialog's live count (agent/post/rmm_automation_scr.php, preview_run)
+$p = $api('POST', ['runs', 'preview'], ['library_script_id' => $sid, 'target' => ['type' => 'group', 'id' => $gid]]);
+$ok($p['ok'] && rivetRmmScrReachWords((int) $p['data']['device_count'], (int) $p['data']['other_rmm_count']) === '2 computers, 1 of them managed by another RMM', 'the preview counts the computers of the target (' . ($p['error'] ?? '') . ')');
+$p = $api('POST', ['runs', 'preview'], ['library_script_id' => $sid, 'target' => ['type' => 'device', 'id' => $win]]);
+$ok($p['ok'] && rivetRmmScrReachWords((int) $p['data']['device_count'], (int) $p['data']['other_rmm_count']) === '1 computer', 'one unmarked computer');
+$handler = (string) file_get_contents("$root/agent/post/rmm_automation_scr.php");
+$ok(str_contains($handler, "['runs', 'preview']") && str_contains((string) file_get_contents("$root/js/rmm_scr.js"), "'preview_run'"), 'the page asks the server for it');
 $r = $api('POST', ['runs'], ['library_script_id' => $sid, 'target' => ['type' => 'group', 'id' => $gid], 'params' => (object) []]);
 $ok($r['ok'] && (int) ($r['data']['device_count'] ?? 0) === 2, 'Run now reaches both (' . ($r['error'] ?? '') . ')');
 

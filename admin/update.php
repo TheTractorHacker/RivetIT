@@ -365,7 +365,7 @@ $changelog_link = APP_CHANGELOG_URL !== ''
                 <div class="min-w-0 flex-fill">
                     <strong>Could not run 'git fetch', so the update check may be out of date.</strong>
                     <div class="small mt-1">Error details:</div>
-                    <pre class="upd-pre mt-1 mb-2"><?php echo htmlspecialchars(substr(trim(implode("\n", (array) $updates->output)), 0, 600)); ?></pre>
+                    <pre class="upd-pre mt-1 mb-2"><?php echo htmlspecialchars(mb_substr(trim(implode("\n", (array) $updates->output)), 0, 600), ENT_QUOTES | ENT_SUBSTITUTE); ?></pre>
                     <div class="small">See the <a href="#update-checks" class="alert-link">Checks</a> below for what to fix: git installed, the web user allowed to write the repository, and the update source.
                         <?php if (APP_SUPPORT_URL !== '') { ?>Ask on the <a href="<?= $h(APP_SUPPORT_URL) ?>" class="alert-link" target="_blank" rel="noopener">issue tracker</a> if you need help, and include the relevant PHP error logs and the <?= $h(APP_NAME) ?> debug output.<?php } ?></div>
                 </div>

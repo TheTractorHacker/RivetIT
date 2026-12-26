@@ -131,6 +131,9 @@ if (isset($options['update']) || isset($options['force_update'])) {
     if ($update['git_message'] !== '') {
         echo $update['git_message'] . "\n";
     }
+    if (!empty($update['restored'])) {
+        echo "Put back to the released copy first: " . implode(', ', $update['restored']) . "\n";
+    }
     if (!$update['post']['ok']) {
         fwrite(STDERR, "composer install failed: " . $update['post']['message'] . "\nRun composer install --no-dev in the install folder before using the site.\n");
     }

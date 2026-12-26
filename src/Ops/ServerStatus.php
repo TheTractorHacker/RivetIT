@@ -294,12 +294,14 @@ final class ServerStatus
         }
         $extra = $this->cronConfigUnreadable() ? [['title' => 'Let the web server read the Cron Manager registration', 'why' => 'Schedules cannot be edited in the browser until the web server can read the folder that registers this install with the Cron Manager helper. The installer makes it world-readable; here it is root-only.',
                 'command' => 'sudo chmod 755 ' . $this->cronConfigDir, 'caution' => '']] : [];
-        if ($this->webRoutes !== null) {
+        // No command without the root-owned copy of the tools: an empty box with a copy button would help nobody.
+        $routesCommand = $this->webRoutes !== null ? $this->webRoutes->command() : null;
+        if ($routesCommand !== null && $routesCommand !== '') {
             $extra[] = ['title' => 'Bring the web server routes up to date', 'why' => 'New features can need a new nginx route (Remote MCP sign-in, kiosk links, ...). This one command works out which are missing, backs up the nginx files it changes, tests the result and reloads nginx only if the test passes (otherwise it puts everything back). Safe to run again; it does nothing when the routes are current. Add --dry-run first to see exactly what would change.',
-                'command' => $this->webRoutes->command(), 'caution' => ''];
+                'command' => $routesCommand, 'caution' => ''];
         }
         return array_merge($extra, [
-            ['title' => 'Install the root-owned tooling copy (once, then after a release that changes deploy/)', 'why' => 'The backup, restore, update and drill scripts run as root, so they refuse to run from this web folder (the web user could rewrite them). These commands copy deploy/ to ' . self::TOOLING_DIR . '/deploy (root-owned), record the account PHP runs as, and point the nightly backup units at the copy. Run them in a root shell. Take the commit id from the release page on GitHub. Later refreshes use update.sh --refresh-tooling --trust-commit=<that id>, run from the root-owned copy.',
+            ['title' => 'Install the root-owned tooling copy (once, then after a release that changes deploy/)', 'why' => 'The backup, restore, update and drill scripts run as root, so they refuse to run from this web folder (the web user could rewrite them). These commands copy deploy/ to ' . self::TOOLING_DIR . '/deploy (root-owned), record the account PHP runs as, and point the nightly backup units at the copy. Run them in a root shell. Take the commit id from the release page on GitHub. Later refreshes use update.sh --refresh-tooling --trust-commit=<that id>, run from the root-owned copy.' . ($routesCommand === '' ? ' Install it first to bring the web server routes up to date: this page then gives that command.' : ''),
                 'command' => \trustedToolingCommands($web, $this->appRoot), 'caution' => 'Run nothing from this web folder as root; check the commit id against the release page.'],
             ['title' => 'Create the backup passphrase file (once)', 'why' => 'The encrypted backup and the safe update both read their passphrase from a private file. Choose a long passphrase and store a copy somewhere safe: without it the archives cannot be opened.',
                 'command' => "sudo install -m 600 /dev/null /root/rivetit-backup.pass\nsudoedit /root/rivetit-backup.pass", 'caution' => ''],
