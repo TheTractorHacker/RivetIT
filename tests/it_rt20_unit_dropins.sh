@@ -34,7 +34,7 @@ grep -E '^\s*(find|chmod) ' <<<"$sec" | grep -q . && bad "set_file_permissions s
 # by behaviour: run the two functions with a stand-in runuser that notes its working folder and whether it holds a handle on a tool lock
 mkdir -p "$T/app/uploads/kb" "$T/app/backups" "$T/app/scripts" "$T/app/deploy" "$T/app/cron" "$T/app/vendor/rivet/rivet-core/scripts"
 : >"$T/app/scripts/setup_cli.php"; : >"$T/app/scripts/update_cli.php"; : >"$T/app/config.php"; : >"$T/tools.lock"; : >"$T/seen"
-( eval "$(sed -n '/^rivetit_unlocked() {/,/^}/p' "$ROOT/deploy/lib/common.sh")"
+( eval "$(sed -n '/^rivetit_unlocked() {/,/^}/p; /^rivetit_close_locks() {/,/^}/p' "$ROOT/deploy/lib/common.sh")"
   eval "$(sed -n '/^set_file_permissions() {/,/^}/p; /^install_fix_config_perms() {/,/^}/p' "$ROOT/deploy/install.sh")"
   info() { :; }; success() { :; }; warn() { :; }; die() { echo "die $*" >>"$T/seen"; exit 1; }; chown() { :; }; install() { :; }
   runuser() { local n=0 f; for f in /proc/"$BASHPID"/fd/*; do [[ "$(readlink -- "$f")" != */tools.lock ]] || n=1; done; echo "$PWD $n" >>"$T/seen"; }
