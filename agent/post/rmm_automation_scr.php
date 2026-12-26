@@ -82,6 +82,12 @@ switch (rivetRmmAutoStr('action', 40)) {
         $r = $api('POST', ['scripts', $id('script_id'), 'resign'], [], []);
         rivetRmmAutoDone($r, 'Signed ' . (int) ($r['data']['versions'] ?? 0) . ' version(s) again with the current signing key.', $ret);
 
+    case 'preview_run':
+        // The Run dialog's live count (js/rmm_scr.js): RivetCore counts what this target reaches now; nothing is queued
+        $sc = rivetRmmAutoReadScope('tgt', RIVET_RMM_SCR_TARGETS);
+        $r = $api('POST', ['runs', 'preview'], [], ['library_script_id' => $id('script_id'), 'target' => ['type' => $sc['type'], 'id' => $sc['id']]]);
+        rivetRmmAutoDone($r, rivetRmmScrReachWords((int) ($r['data']['device_count'] ?? 0), (int) ($r['data']['other_rmm_count'] ?? 0)), $ret);
+
     case 'run_script':
         $sid = $id('library_script_id') ?: $id('script_id');
         $ver = $id('script_version');

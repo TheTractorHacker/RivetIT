@@ -13485,6 +13485,13 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
                 mysqli_query($mysqli, "ALTER TABLE `endpoint_agent_releases` DROP INDEX `uniq_version_ring_arch`");
             }
             mysqli_query($mysqli, "UPDATE `endpoint_agent_releases` r JOIN `endpoint_agent_binaries` b ON b.binary_id = r.binary_id SET r.active = 0 WHERE r.os <> b.os");
+            // Check-ins read the release list through a shared cache (Redis): releases switched off above must not be offered from it.
+            try {
+                require_once __DIR__ . '/../includes/rmm_bootstrap.php';
+                rivetRmmModule($mysqli)->updates()->releasesChanged();
+            } catch (\Throwable $e) {
+                error_log('Database update 2.6.259: the cached release list could not be cleared: ' . $e->getMessage());
+            }
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.259'");
         }
     }
