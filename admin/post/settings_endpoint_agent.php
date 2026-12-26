@@ -344,6 +344,34 @@ if (isset($_POST['save_change_monitor'])) {
 
 // Software inventory switch and the two history limits (RivetCore 1.0.0-rc.9). RmmAdmin validates and audits; only values that changed are written, so an install on
 // the legacy feature defaults (features_json NULL) or the default limits stays that way until an administrator actually changes something here.
+if (isset($_POST['save_rmm_part'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    require_once dirname(__DIR__, 2) . '/includes/rmm_parts_admin.php';
+    $part = is_string($_POST['rmm_part'] ?? null) ? $_POST['rmm_part'] : '';
+    if (!isset(RIVET_RMM_PARTS[$part])) {
+        flash_alert('Unknown part. Nothing was saved.', 'error');
+        redirect();
+    }
+    $want = ($_POST['part_on'] ?? '') === '1';
+    if ($want && in_array($part, RIVET_RMM_PARTS_CONFIRM, true) && empty($_POST['confirm_on'])) {
+        flash_alert('Tick the confirmation to switch this on. Nothing was saved.', 'error');
+        redirect();
+    }
+    $cur = $rmm->readModel()->settingsSummary();
+    $features = $cur['features'];
+    if ($want === !empty($features[$part])) {
+        flash_alert('No change to save.', 'info');
+        redirect();
+    }
+    $features[$part] = $want;
+    $r = $ea_admin->saveSettings($ea_who, ['features_json' => $features]);
+    if ($r->ok) {
+        $rmm->syncState();
+        logAction('RMM', 'Settings Changed', "$session_name switched " . RIVET_RMM_PARTS[$part][0] . ($want ? ' ON' : ' off'));
+    }
+    ea_flash_result($r, RIVET_RMM_PARTS[$part][0] . ' is now ' . ($want ? 'on.' : 'off.'));
+}
+
 if (isset($_POST['save_vulnerability_settings'])) {
     validateCSRFToken($_POST['csrf_token']);
     $cur = $rmm->readModel()->settingsSummary();
