@@ -119,7 +119,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         if ($device > 0) {
-            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.', $ret);
+            rivetRmmAutoDone($r, rivetRmmInstantQueuedWords($mysqli, $device), $ret);
         }
         $d = (array) $r['data'];
         $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';
@@ -244,7 +244,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         if ((string) $tgt['type'] === 'device') {
-            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.' . $waitNote, $ranUrl);
+            rivetRmmAutoDone($r, rivetRmmInstantQueuedWords($mysqli, (int) $tgt['id']) . $waitNote, $ranUrl);
         }
         $d = (array) $r['data'];
         $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';

@@ -533,6 +533,12 @@ reload_php_fpm() {
     success "${php_fpm_svc} reloaded."
 }
 
+# The instant "Run now" service keeps the code it started with, so it is restarted after an update (docs/INSTANT_RUN.md). Only where it is set up.
+restart_instant_delivery() {
+    [[ -f /etc/systemd/system/rivetit-instant.service ]] && command_exists systemctl || return 0
+    systemctl try-restart rivetit-instant.service || warn "Could not restart rivetit-instant; run: systemctl restart rivetit-instant"
+}
+
 # The trust check below is the same text as in deploy/apply-web-routes.sh (tests/web_routes_trust.php keeps them identical).
 # BEGIN trust-check
 # rivetit_path_trusted PATH: succeeds only when PATH, what it resolves to, and every parent directory of both are owned by root
@@ -639,6 +645,7 @@ main() {
     # Existing installs gain the dedicated Redis instance on their next update (idempotent, never fatal).
     ensure_rivetit_redis "${SCRIPT_DIR}/templates"
     reload_php_fpm
+    restart_instant_delivery
     apply_web_routes
     # deploy/ itself may have changed in this update. The root-owned copy the timers run is refreshed ONLY from the commit the operator named.
     refresh_trusted_copy || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; the update itself is done. Re-run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<id>"

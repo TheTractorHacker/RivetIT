@@ -115,6 +115,52 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
 </div>
 <?php if ($moduleOn) { require_once dirname(__DIR__) . '/includes/rmm_parts_admin.php'; echo rivetEaPartsCard((array) $cfg['features'], (string) $csrf); } ?>
 
+<?php if ($moduleOn) {
+    // Instant "Run now" (docs/INSTANT_RUN.md). The page only reads state and shows commands as text; nothing here can change the server.
+    $inOn = !empty($cfg['features']['instant_jobs']);
+    $inHealth = $rmm->instantDelivery()->health();
+    $inState = rivetRmmInstantState($inHealth, rivetRmmInstantRouteApplied());
+    $inTool = '/usr/local/lib/rivetit/deploy/install-instant-delivery.sh';
+    $inRoutes = \ITFlow\Ops\WebRoutes::applyCommand(dirname(__DIR__), (string) (parse_url('https://' . $config_base_url, PHP_URL_HOST) ?: ''));
+    ?>
+<div class="card mb-3" id="instant-run">
+    <div class="card-header py-3 d-flex align-items-center justify-content-between">
+        <h4 class="card-title mb-0"><i class="fas fa-fw fa-bolt me-2"></i>Instant Run now</h4>
+        <span class="badge text-bg-<?= $inState['badge'] ?> fs-6"><?= $h($inState['label']) ?></span>
+    </div>
+    <div class="card-body">
+        <p class="small text-muted mb-2">A script or other job that a person starts reaches an online computer within seconds instead of at its next check-in. It only tells the agent to ask for its jobs; jobs are signed, checked and approved as before. If anything is missing, jobs arrive at the check-in as before. Off by default.</p>
+        <p class="mb-2" role="status"><?= $h($inState['summary']) ?><?= $inState['detail'] !== '' ? ' ' . $h($inState['detail']) : '' ?></p>
+        <form action="post.php" method="post" autocomplete="off">
+            <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
+            <div class="form-check form-switch mb-2">
+                <input type="checkbox" class="form-check-input" id="ea_sw_instant" name="feature_instant_jobs" value="1" <?= $inOn ? 'checked' : '' ?>>
+                <label class="form-check-label" for="ea_sw_instant">Instant Run now</label>
+            </div>
+            <button type="submit" name="save_instant_delivery" class="btn btn-primary btn-sm"><i class="fas fa-save me-1"></i>Save</button>
+        </form>
+        <details class="small mt-3"<?= $inOn && $inState['label'] !== 'On' ? ' open' : '' ?>>
+            <summary>Server setup, once, by someone with root on the server</summary>
+            <?php if (is_file($inTool) && $inRoutes !== '') { ?>
+            <ol class="mt-2 mb-0">
+                <li>Set up the service: <code>sudo <?= $h($inTool) ?> --app-dir=<?= $h(dirname(__DIR__)) ?></code></li>
+                <li>Read the web server change: <code><?= $h($inRoutes) ?> --dry-run</code></li>
+                <li>Apply exactly that change: <code><?= $h($inRoutes) ?> --yes-diff-sha &lt;the DIFF-SHA code that step 2 printed&gt;</code></li>
+            </ol>
+            <?php } else { ?>
+            <?php if (is_file('/usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh')) { ?>
+            <p class="mt-2 mb-0">The server tools here are older than this feature. If automatic tool refresh is on, this updates them now; then reload this page: <code>sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh</code></p>
+            <?php } ?>
+            <p class="mt-2 mb-0">This server has no current root-owned copy of the server tools. Update or install them first (<code>docs/DEPLOYMENT.md</code>, "Running the server tools as root"), then follow <code>docs/INSTANT_RUN.md</code>.</p>
+            <?php } ?>
+            <?php if ($inHealth['state'] === 'not_running') { ?>
+            <p class="mt-2 mb-0">Already set up and only stopped? Start it again: <code>sudo systemctl restart rivetit-instant</code></p>
+            <?php } ?>
+        </details>
+    </div>
+</div>
+<?php } ?>
+
 <?php $eaTab('top'); ?>
 <?php if ($newToken) { $dep = $newToken['deploy'] ?? null; ?>
 <div class="alert alert-success" id="new-token">
