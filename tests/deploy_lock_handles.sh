@@ -26,7 +26,8 @@ done
 exec {A}<"$T/tools.lock"; flock -s "$A"
 rivetit_unlocked true
 free tools.lock && bad "the caller lost its own lock" || ok "the caller keeps its own lock"
-grep -q 'priv=(rivetit_unlocked setpriv ' "$ROOT/deploy/lib/common.sh" && ok "the restore preflight's temporary server is started the same way" || bad "setpriv goes around it"
+grep -q '( rivetit_close_locks; exec "${priv\[@\]}" "${server}" ' "$ROOT/deploy/lib/common.sh" && [[ "$(grep -c 'rivetit_unlocked "${priv\[@\]}" "${installer}"' "$ROOT/deploy/lib/common.sh")" == 2 ]] \
+    && ok "the restore preflight's temporary server and its installer get no lock handle" || bad "setpriv goes around it"
 # every switch to another account goes through it (setup-build-host.sh takes no lock and sources no library; apply-web-routes.sh takes none
 # and update.sh starts it through rivetit_unlocked)
 miss="$(grep -nE '(^|[;&|(] *)(timeout [^"]*)?runuser -u ' "$ROOT"/deploy/{update,install,backup,restore,restore_admin_zip,restore_drill,auto-refresh-tooling,install-trusted-tooling}.sh "$ROOT/deploy/lib/common.sh" | grep -vE ':[0-9]+:\s*#' | grep -v rivetit_unlocked)"
