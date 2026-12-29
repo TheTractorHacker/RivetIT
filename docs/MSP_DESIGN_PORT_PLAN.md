@@ -3,7 +3,7 @@
 > **Historical document.** Written before the product was renamed **RivetIT** (September 2026); "ITFlow Internal IT" here is the same product. Names, paths and plans are kept as written. See [REBRANDING.md](../REBRANDING.md).
 
 Moving the Tabler shell, the compatibility CSS layer, the polish pass and the motion
-system from **ITFlow Internal IT** into **itflow.foleyit.com** — a live production
+system from **ITFlow Internal IT** into **itflow.example.com** — a live production
 helpdesk with real clients, active cron and no shared git history.
 
 | | |
@@ -11,7 +11,7 @@ helpdesk with real clients, active cron and no shared git history.
 | **Source** | `ITFlow-Internal-IT` @ `215a2486` (branch `main`) |
 | **Target** | `TheTractorHacker/itflow` @ `5f26c510` (branch `Syncro-Beta`) |
 | **Source path** | `/home/sysadmin/ITFlow-Internal-IT` |
-| **Target path** | `/var/www/itflow.foleyit.com` |
+| **Target path** | `/var/www/itflow.example.com` |
 | **Drafted** | 6 September 2026 |
 
 ---
@@ -21,7 +21,7 @@ helpdesk with real clients, active cron and no shared git history.
 Every number below was measured on disk and in the databases, not assumed.
 Three of them change the shape of the plan.
 
-| | MSP — itflow.foleyit.com | Internal IT |
+| | MSP — itflow.example.com | Internal IT |
 |---|---|---|
 | Branch / HEAD | `Syncro-Beta` @ `5f26c510` | `main` @ `215a2486` |
 | Commits | 7,044 | 69 |
@@ -125,7 +125,7 @@ There is no common ancestor, so `merge` is out. `cherry-pick` still works — it
 diff and does not need shared history.
 
 ```bash
-cd /var/www/itflow.foleyit.com
+cd /var/www/itflow.example.com
 git checkout -b redesign-port
 git remote add internal /home/sysadmin/ITFlow-Internal-IT
 git fetch internal main

@@ -1637,12 +1637,12 @@ Provide modern expiration dashboards.
 Example:
 
 ```text
-foleyit.com
+example.com
 
 Domain
 Expires May 2027
 
-*.foleyit.com
+*.example.com
 
 TLS Certificate
 Expires in 61 days

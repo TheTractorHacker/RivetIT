@@ -12,7 +12,7 @@
 
 Three findings should be read before anything else in this report, because each one changes what the programme is.
 
-**1. The RMM data is not in this install.** The repository this report audits — `/var/www/mw-itflow.foleyit.com`, database `midwest_itflow` — has **zero cron entries**. None of its background jobs run. The live RMM sync is `/opt/scripts/itflow_rmm_sync.php`, executing every minute from `/etc/crontab:24`, and it hard-codes `$_SERVER['DOCUMENT_ROOT'] = '/var/www/itflow.foleyit.com'` — a different install with a different database. `/etc/cron.d/itflow` points at that same other install. At least five ITFlow installs share this machine (`mw-itflow`, `itflow`, `beta-itflow`, `itflow-staging`, `itpsa`) behind one nginx and one PHP-FPM pool. **A telemetry subsystem built in this repository would, today, receive no data.** Which install the programme targets is an open decision and a prerequisite to everything in Part 2.
+**1. The RMM data is not in this install.** The repository this report audits — `/var/www/mw-itflow.example.com`, database `midwest_itflow` — has **zero cron entries**. None of its background jobs run. The live RMM sync is `/opt/scripts/itflow_rmm_sync.php`, executing every minute from `/etc/crontab:24`, and it hard-codes `$_SERVER['DOCUMENT_ROOT'] = '/var/www/itflow.example.com'` — a different install with a different database. `/etc/cron.d/itflow` points at that same other install. At least five ITFlow installs share this machine (`mw-itflow`, `itflow`, `beta-itflow`, `itflow-staging`, `itpsa`) behind one nginx and one PHP-FPM pool. **A telemetry subsystem built in this repository would, today, receive no data.** Which install the programme targets is an open decision and a prerequisite to everything in Part 2.
 
 **2. The fleet is roughly 26 endpoints, not 130.** From `/var/log/itflow_rmm_sync.log`, every minute: Tactical RMM 21 devices updated and 5 skipped, Level.io 3, Sophos Central 2 firewalls. The master plan's storage arithmetic assumed 130 endpoints and derived 3.74M samples/day; the real figure is roughly a fifth of that. Several of the plan's heavier provisions — partitioning, an eventual dedicated time-series database — are premature at this size. This report states the fleet size at which each becomes necessary rather than adopting them by default.
 
@@ -71,7 +71,7 @@ Findings were produced by parallel investigators and then attacked by a complete
 | `.card-tools`/`.btn-tool` have no first-party base definition | ✅ only compensating patches at `bridge:217-218`, `custom:279`, `custom:815-818` |
 | `Chart.defaults.color = '#292b2c'` duplicated across 13 files | ✅ exactly 13 |
 | Six `module_rmm*` names gate 77 call sites; none is ever seeded | ✅ only 7 modules seeded (client, support, credential, sales, financial, reporting, kb) |
-| This repo has no cron; the live sync targets another install | ✅ `/etc/crontab:24` → `/opt/scripts/itflow_rmm_sync.php` → `/var/www/itflow.foleyit.com` |
+| This repo has no cron; the live sync targets another install | ✅ `/etc/crontab:24` → `/opt/scripts/itflow_rmm_sync.php` → `/var/www/itflow.example.com` |
 | Fleet is ~26 endpoints | ✅ `/var/log/itflow_rmm_sync.log`: Tactical 21 (+5 skipped), Level 3, Sophos 2 |
 
 ---
@@ -259,7 +259,7 @@ The sync runs from three places: `cron/cron.php` (gated on `config_module_enable
 
 `cron/cron.php` is a 1,934-line straight-line monolith that runs every block unconditionally, top to bottom, on every invocation. Its only gate is the global `config_enable_cron`. It has **no lock file**, no run-duration instrumentation, no per-block schedule expression and no timing table; logging goes to the unindexed `app_logs` table via `logApp()`.
 
-The admin Cron Manager (`/admin/cron.php`) parses and rewrites exactly one file — `/etc/cron.d/itflow` — via `sudo /usr/bin/tee`, and only ever replaces the single line containing `cron/cron.php`. That file hard-codes `/var/www/itflow.foleyit.com`, **a different install**.
+The admin Cron Manager (`/admin/cron.php`) parses and rewrites exactly one file — `/etc/cron.d/itflow` — via `sudo /usr/bin/tee`, and only ever replaces the single line containing `cron/cron.php`. That file hard-codes `/var/www/itflow.example.com`, **a different install**.
 
 As established in the executive summary: **nothing in `/etc/cron.d`, `/etc/crontab` or any user crontab references this repository.** Its background jobs do not run.
 
@@ -387,7 +387,7 @@ Tabler and AdminLTE *shells* are namespace-disjoint, so per-page shell selection
 
 Dual-shell therefore buys per-page control over the chrome only, while paying: ~1.2MB of CSS (three Bootstraps), two sidebars maintained in parallel for the duration (the agent sidebar alone is 500+ lines of permission-gated links with live badge counts — every future nav change done twice), a doubled QA surface, and a violation of the plan's own "do not load two themes" rule. It is roughly double the work for a worse intermediate state.
 
-**Put coexistence in deployment instead of in the codebase.** `/var/www/beta-itflow.foleyit.com` already exists on this box. Run each stage there against a database copy, verify, then fast-forward. That yields real side-by-side comparison with no config flag, no two themes on a page, and no long-lived half-migrated branch.
+**Put coexistence in deployment instead of in the codebase.** `/var/www/beta-itflow.example.com` already exists on this box. Run each stage there against a database copy, verify, then fast-forward. That yields real side-by-side comparison with no config flag, no two themes on a page, and no long-lived half-migrated branch.
 
 ### C.3 The stages
 
@@ -763,14 +763,14 @@ Direct query of the live `midwest_itflow` database shows the `modules` table hol
 
 **Two mitigations named in the source plan do not exist and must not be relied upon.**
 
-First, **`/var/www/itflow-staging` is not a git repository** — there is no branch to deploy to it. It runs a different database (`itflow_staging`) on `127.0.0.1:8899` with its own database version. Any "test on staging first" mitigation needs a staging environment to be *created*, and `/var/www/beta-itflow.foleyit.com` (which does have cron and is a real vhost) is the better candidate.
+First, **`/var/www/itflow-staging` is not a git repository** — there is no branch to deploy to it. It runs a different database (`itflow_staging`) on `127.0.0.1:8899` with its own database version. Any "test on staging first" mitigation needs a staging environment to be *created*, and `/var/www/beta-itflow.example.com` (which does have cron and is a real vhost) is the better candidate.
 
 Second, and most important: **the telemetry track cannot be verified in this repository at all.** Direct queries against `midwest_itflow` return `assets = 0`, `asset_rmm_links = 0`, `rmm_integrations = 0`, `rmm_alerts = 0`. Every verification step in a telemetry phase plan — "EXPLAIN shows the serial index is used", "one sync cycle logs five named skips", "Level devices now report a disk percentage" — has nothing to run against. The 21 Tactical agents live in the other install's database.
 
 ## Z. Phased implementation order
 
 **Phase 0 — Decide install ownership. Blocking.**
-Nothing else in the telemetry track can be scheduled until it is settled whether metrics belong to `/var/www/mw-itflow.foleyit.com` (empty, no cron) or `/var/www/itflow.foleyit.com` (live data, real cron, the target of the per-minute sync). If the answer is "here", the plan must additionally cover duplicating Tactical credentials, doubling Tactical API load, and preventing two installs from both provisioning checks on the same 21 production agents. **This is a decision, not a risk.**
+Nothing else in the telemetry track can be scheduled until it is settled whether metrics belong to `/var/www/mw-itflow.example.com` (empty, no cron) or `/var/www/itflow.example.com` (live data, real cron, the target of the per-minute sync). If the answer is "here", the plan must additionally cover duplicating Tactical credentials, doubling Tactical API load, and preventing two installs from both provisioning checks on the same 21 production agents. **This is a decision, not a risk.**
 
 **Phase 1 — Cheap fixes that need neither programme (~2–3 days).** These deliver value immediately and are independent of every decision above:
 - Seed the six `module_rmm*` modules **and `module_kb`** (X.1) — via `setup/index.php` plus a guarded migration block, not `db.sql`.

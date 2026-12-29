@@ -2,6 +2,8 @@
 RedirectMatch 404 ^/(\.git|\.github|config\.php|config/)
 # Temporary copies of config.php made while it is rewritten.
 RedirectMatch 404 /\.config\.php\.
+# Deployment tooling and docs shipped in the checkout: none of it is served (nginx: deploy/templates/rivetit-locations.conf).
+RedirectMatch 404 ^/(deploy|docs)(/|$)
 
 # Remote MCP entry and OAuth protected-resource discovery.
 RewriteEngine On

@@ -5,7 +5,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common tes
  * IT-DS-twin-R21: a guarded CSV export must write with an EMPTY escape character; with fputcsv()'s default backslash a value like
  *   x\",=2+5,y   escapes the quote, and a standard reader sees a formula cell. '|' (DDE) is a trigger too.
  * IT-DS-twin-R7: the credential export is the one export that must round-trip (it is the import format): passwords that start with
- *   - + = @ must come out byte-for-byte, so it is NOT run through the formula guard.
+ *   - + = @ must come back byte-for-byte, so the secrets use the reversible secretCell() / secretFromCell() pair, never cell().
  *   php tests/ds2_r21_r7_csv.php
  */
 $root = dirname(__DIR__);
@@ -63,9 +63,9 @@ $ok($gc === [], 'R21 every importer reads with an empty escape' . ($gc ? ' (' . 
 // R7: the credential export is lossless
 $cred = $src('agent/post/credential.php');
 $block = substr($cred, max(0, (int) strpos($cred, "'Name', 'Description', 'Username', 'Password', 'TOTP', 'URI'") - 200), 3200);
-// IR29 later added the guard to the three human-readable columns (Name, Description, URI) only: Username/Password/TOTP stay raw (lossless import format).
+// cell() is for Name, Description and URI (IR29); Username/Password/TOTP are guarded reversibly (tests/credential_csv_formula_roundtrip.php).
 $ok(!str_contains($block, 'csvSafe') && str_contains($block, 'fputcsv($f, $lineData, $delimiter, $enclosure, $escape)')
-    && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password|totp)/', $block) && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password)/', $block), 'R7 the credential export writes raw secrets (no formula guard on Username/Password/TOTP; IR29 guards only Name/Description/URI)');
+    && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password|totp)/', $block) && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password)/', $block), 'R7 the credential export never uses the one-way cell() on Username/Password/TOTP (they use the reversible secretCell())');
 $fh = fopen('php://memory', 'w+');
 $pw = ['-Kx9#aP!', '+Zq7', '=abc', '@home', "tab\tx", 'a\\"b,c'];
 foreach ($pw as $p) { fputcsv($fh, ['n', 'd', 'u', $p, '', ''], ',', '"', '\\'); }

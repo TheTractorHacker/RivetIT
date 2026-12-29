@@ -1,7 +1,7 @@
 <?php
 // Comet Backup webhook receiver
 // Configure in Comet Server: Admin → Server Settings → Webhooks
-//   URL: https://itflow.foleyit.com/comet_webhook.php
+//   URL: https://itflow.example.com/comet_webhook.php
 //   Events: Job Completed (SEVT_JOB_COMPLETED = 4201)
 //   Custom Header: X-Comet-Secret: <your webhook secret>
 

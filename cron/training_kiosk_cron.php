@@ -25,7 +25,7 @@
  * Schedule (ops, after live verification):
  *   sudo install -o www-data -g adm -m 0640 /dev/null /var/log/itflow_mw_training_kiosk.log
  *   /etc/cron.d/mw-itflow-training-kiosk:
- *   0-59/10 * * * * www-data /usr/bin/php /var/www/mw-itflow.foleyit.com/cron/training_kiosk_cron.php >> /var/log/itflow_mw_training_kiosk.log 2>&1
+ *   0-59/10 * * * * www-data /usr/bin/php /var/www/mw-itflow.example.com/cron/training_kiosk_cron.php >> /var/log/itflow_mw_training_kiosk.log 2>&1
  *
  * Exits silently when the Training module is off or the 2.6.94 schema is not there. All UTC
  * comparisons bind literals computed in PHP (§0.11). Errors are logged by class only for the

@@ -217,7 +217,7 @@ integrations, stored data or the Android companion app, for no visible benefit.
 | `/etc/cron.d/itflow` | Legacy sibling installation on this host | It belongs to a different app root; this install's Cron Manager no longer reads or writes it. |
 | Deploy tooling names: `/var/log/itflow-{install,backup,restore,update}.log`, legacy `/etc/cron.d/itflow-<domain>`, `itflow-backup.service` / `.timer` (and the template file names), `/etc/itflow/backup-passphrase`, fail2ban `jail.d/itflow.local` + `filter.d/itflow-auth.conf` (jail `[itflow-auth]`), nginx `conf.d/itflow-rate-limit.conf` and zone `itflow_login`, `99-itflow-hardening.ini/.cnf`, `51-itflow-unattended-upgrades`, `deploy/templates/jail-itflow.local` | `deploy/` | Existing boxes have them installed and enabled; re-runs must find the same files, and the vhosts reference the zone. New installer-managed cron files and logs use `rivetit-<domain>`. |
 | **Text** of files the deploy scripts compare byte for byte: `deploy/templates/php-hardening.ini`, `mariadb-hardening.cnf`, `jail-itflow.local`, and the inline fail2ban filter, rate-limit and unattended-upgrades heredocs in `harden.sh` / `install.sh` | `deploy/` | A changed comment would make the next `install.sh` on a shared box or `harden.sh` run restart PHP-FPM / MariaDB / fail2ban (dropping every other instance's connections and in-memory bans), and `harden.sh` refuses a rate-limit file that differs. Their header comments keep saying ITFlow-Internal-IT. |
-| Live-box names: `/var/www/mw-itflow.foleyit.com`, database `midwest_itflow`, `/var/log/itflow_mw_*.log`, `/etc/cron.d/mw-itflow-*`, `/etc/nginx/snippets/itflow-locations.conf`, sibling installs (`itflow.foleyit.com`, `beta-itflow.foleyit.com`) | comments, admin help, docs | Facts about the server this repository is deployed on, not product branding. |
+| Live-box names: `/var/www/mw-itflow.example.com`, database `midwest_itflow`, `/var/log/itflow_mw_*.log`, `/etc/cron.d/mw-itflow-*`, `/etc/nginx/snippets/itflow-locations.conf`, sibling installs (`itflow.example.com`, `beta-itflow.example.com`) | comments, admin help, docs | Facts about the server this repository is deployed on, not product branding. |
 | In-image paths `zz-itflow-overrides.ini`, `sites-available/itflow.conf`, `supervisor/conf.d/itflow.conf` | `docker/Dockerfile` | Internal to the image; renaming changes nothing a user sees. |
 | Internal shell array `_ITFLOW_TMPFILES`, installer fallback DB name `itflow` | `deploy/lib/common.sh`, `deploy/install.sh` | Internal names; the fallback only applies when a domain yields no usable name. |
 
@@ -292,7 +292,7 @@ column remains in the schema at its default of 0 and is never read.
   `guest/worksheet_sign.php`, `agent/modals/ticket/outtake_sign.php`) and the signed outtake PDF
   (`includes/outtake_functions.php`) still carry the MSP fork's terms: a "Payment for Parts and Services" clause,
   "will be reflected on the final invoice", a "Customer Signature" heading and a hard-coded
-  `https://foleyit.com/ticket-terms` link. This is the legal text people sign on the live install, not product
+  `https://example.com/ticket-terms` link. This is the legal text people sign on the live install, not product
   branding, so the rename left it alone. Deciding the internal-IT wording (probably only the receipt-of-equipment and
   work-completed acknowledgements) and making the terms URL a setting that hides the link when empty (a settings
   column, so a migration) is for the owner. The kiosk manifest no longer carries the company name, and
@@ -388,7 +388,7 @@ Specific identifier classes. The count is the lines that contain at least one ma
 | Passphrase `/etc/itflow/backup-passphrase` | existing boxes | 15 | 3 |
 | fail2ban `jail-itflow.local`, `jail.d/itflow.local`, `[itflow-auth]` | existing boxes | 23 | 4 |
 | Drop-ins and snippets `99-itflow-hardening.*`, `51-itflow-unattended-upgrades`, `itflow-rate-limit.conf` / zone `itflow_login`, `itflow-locations.conf`, in-image `itflow.conf` / `zz-itflow-overrides.ini` | existing boxes; vhosts reference the zone | 23 | 7 |
-| Live-box hosts and paths (`mw-itflow.foleyit.com`, `itflow.foleyit.com`, `beta-itflow.foleyit.com`, `/var/www/…`) | server facts | 20 | 12 |
+| Live-box hosts and paths (`mw-itflow.example.com`, `itflow.example.com`, `beta-itflow.example.com`, `/var/www/…`) | server facts | 20 | 12 |
 | Database names (`midwest_itflow`, `midwest_itflow_scratch` / `_verify`, `itflow_beta`) | server facts | 4 | 3 |
 | Example second-install DB name `itflow2` | database names are never renamed | 1 | 1 |
 | Android repository path in `scripts/check_openapi_drift.sh` | separate repository | 1 | 1 |

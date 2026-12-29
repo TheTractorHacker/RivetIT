@@ -57,6 +57,7 @@ if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
                 </div>
             </div>
 
+            <?php if ($session_contact_primary == 1) { ?>
             <label class="form-label">Roles</label>
             <div class="form-row">
                 <div class="col-md-4">
@@ -93,6 +94,9 @@ if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
                 </div>
                 <div class="form-text small text-secondary">With "Local", they can sign in once they choose a password with "Forgot password" on the sign-in page (needs outgoing email to be set up). "No portal access" keeps them as a contact only.</div>
             </div>
+            <?php } else { ?>
+            <div class="form-text small text-secondary mb-3">Only the primary contact can give a person the Billing or Technical role or portal access.</div>
+            <?php } ?>
 
             <button class="btn btn-primary" name="add_contact">Add contact</button>
             <a href="contacts.php" class="btn btn-link text-secondary">Cancel</a>

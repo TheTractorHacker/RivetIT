@@ -32,8 +32,8 @@
  * Exit codes: 0 ok or silent; 1 bootstrap or lock error; 2 a step failed.
  *
  * Schedule (ops; /etc/cron.d/mw-itflow-training-worker, root 0644):
- *   *\/10 * * * * www-data /usr/bin/php /var/www/mw-itflow.foleyit.com/cron/training_worker.php --task=odoo >> /var/log/itflow_mw_training_worker.log 2>&1
- *   40 5 * * * www-data /usr/bin/php /var/www/mw-itflow.foleyit.com/cron/training_worker.php --task=daily >> /var/log/itflow_mw_training_worker.log 2>&1
+ *   *\/10 * * * * www-data /usr/bin/php /var/www/mw-itflow.example.com/cron/training_worker.php --task=odoo >> /var/log/itflow_mw_training_worker.log 2>&1
+ *   40 5 * * * www-data /usr/bin/php /var/www/mw-itflow.example.com/cron/training_worker.php --task=daily >> /var/log/itflow_mw_training_worker.log 2>&1
  */
 
 chdir(__DIR__);

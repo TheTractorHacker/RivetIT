@@ -210,6 +210,12 @@ if (isset($_POST['save_rmm_integration'])) {
         flash_alert('API URL must be a valid HTTPS URL', 'warning');
         redirect();
     }
+    require_once __DIR__ . '/../../includes/outbound_url_guard.php';
+    $url_error = integrationUrlError((string) $raw_url);
+    if ($url_error !== null) {
+        flash_alert($url_error, 'warning');
+        redirect();
+    }
 
     if ($integration_id > 0) {
         // IT-DS-35: the stored credentials were entered for the old API address (or vendor type); they are never sent to a new one. Re-enter them.

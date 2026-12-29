@@ -26,6 +26,28 @@ final class ReportExport
     }
 
     /**
+     * The formula guard for a value that is imported again (credential username / password / OTP): reversible by secretFromCell().
+     * It guards what cell() guards and also a value that already looks guarded ('=x), so the round trip is exact.
+     */
+    public static function secretCell(string $v): string
+    {
+        return self::needsSecretGuard($v) ? "'" . $v : $v;
+    }
+
+    /** Undo secretCell() on import: exactly one leading apostrophe, and only where secretCell() would have added it. */
+    public static function secretFromCell(string $v): string
+    {
+        return ($v !== '' && $v[0] === "'" && self::needsSecretGuard(substr($v, 1))) ? substr($v, 1) : $v;
+    }
+
+    private static function needsSecretGuard(string $v): bool
+    {
+        $bare = ltrim($v, "'");
+
+        return $bare !== '' && !is_numeric($bare) && in_array($bare[0], ['=', '+', '-', '@', "\t", "\r", '|'], true);
+    }
+
+    /**
      * Write one CSV row with the formula guard AND an empty escape character (IT-DS-twin-R21). fputcsv()'s default escape is a
      * backslash: a value such as  x\",=2+5,y  starts with a harmless letter, passes cell(), and is then written as  "x\",=2+5,y"
      * which an RFC 4180 reader (Excel, str_getcsv with no escape) splits into a formula cell. Every guarded export must write through

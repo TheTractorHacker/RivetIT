@@ -9,7 +9,7 @@ needing a check before it becomes a ticket.
 
 | | RivetIT | RivetMSP |
 |---|---|---|
-| Tree | `/var/www/mw-itflow.foleyit.com` (beta) | `/var/www/itflow.foleyit.com` (`Syncro-Beta` lineage) |
+| Tree | `/var/www/mw-itflow.example.com` (beta) | `/var/www/itflow.example.com` (`Syncro-Beta` lineage) |
 | Audience | One internal IT team, departments | MSPs billing real clients |
 | DB version | 2.6.123 | 2.6.54 |
 | `agent/` pages | 138 | 88 |
@@ -293,7 +293,7 @@ Sequenced so each phase is shippable alone. Effort: S under 1 week, M 1-3 weeks,
 Decided 2026-10-04: shared core library; benchmark Syncro, Halo, Hudu/IT Glue; QuickBooks Online and Xero (QBO first); LMS stays internal.
 
 Still open:
-1. Confirm the RivetMSP target is `/var/www/itflow.foleyit.com` (live) and that `itflow_msp` / `itflow-msp` are stale copies.
+1. Confirm the RivetMSP target is `/var/www/itflow.example.com` (live) and that `itflow_msp` / `itflow-msp` are stale copies.
 2. Inspect the `?` cells in §3 against the RivetMSP code (automation rules, accounting sync, SSO).
 3. Where does the shared core live (Composer path repo, separate git repo, or vendored)?
 4. ~~Research Freshservice and JSM~~ Done 2026-11-01: `docs/COMPETITOR_RESEARCH_FRESHSERVICE_JSM.md`. Decide whether to schedule its gap list.

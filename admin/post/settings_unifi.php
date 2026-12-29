@@ -37,6 +37,15 @@ if (isset($_POST['save_unifi_integration'])) {
         redirect();
     }
 
+    if ($type === 'local') {
+        require_once __DIR__ . '/../../includes/outbound_url_guard.php';
+        $url_error = integrationUrlError('https://' . rtrim((string) $host, '/') . ':' . $port);
+        if ($url_error !== null) {
+            flash_alert($url_error, 'warning');
+            redirect();
+        }
+    }
+
     $kind = $type === 'cloud' ? 'Cloud connection' : 'Controller';
 
     if ($integration_id > 0) {

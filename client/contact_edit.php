@@ -92,6 +92,7 @@ if ($row) {
                 </div>
             </div>
 
+            <?php if ($session_contact_primary == 1) { ?>
             <label class="form-label">Roles</label>
             <div class="form-row">
                 <div class="col-md-4">
@@ -118,8 +119,7 @@ if ($row) {
                     <div class="input-group-prepend">
                         <span class="input-group-text"><i class="fa fa-fw fa-user-circle"></i></span>
                     </div>
-                    <?php if ($session_contact_primary != 1) { /* login identity is the primary contact's to change; the server ignores these values for anyone else */ ?><input type="hidden" name="contact_auth_method" value="<?php echo $contact_auth_method; ?>"><?php } ?>
-                    <select class="form-select pe-5 authMethod"<?php if ($session_contact_primary != 1) { echo ' disabled'; } else { echo ' name="contact_auth_method"'; } ?>>
+                    <select class="form-select pe-5 authMethod" name="contact_auth_method">
                         <option value="">No portal access</option>
                         <option value="local" <?php if ($contact_auth_method == "local") { echo "selected"; } ?>>Local (Email and password)</option>
                         <?php if (!empty($config_azure_client_id)) { ?>
@@ -127,9 +127,11 @@ if ($row) {
                         <?php } ?>
                     </select>
                 </div>
-                <?php if ($session_contact_primary != 1) { ?><div class="form-text small text-secondary">Only the primary contact can change a person's email or portal sign-in method.</div><?php } ?>
                 <div class="form-text small text-secondary">With "Local", they can sign in once they choose a password with "Forgot password" on the sign-in page (needs outgoing email to be set up). "No portal access" keeps them as a contact only.</div>
             </div>
+            <?php } else { /* roles and login are the primary contact's to change; the server keeps the stored values for anyone else */ ?>
+            <div class="form-text small text-secondary mb-3">Only the primary contact can change a person's email, roles or portal access.</div>
+            <?php } ?>
 
             <?php /* ?? 0: an admin portal preview deliberately never writes contact_id, so reading it raw
    warned on every view. 0 matches no contact, which is the correct outcome here. */ ?>

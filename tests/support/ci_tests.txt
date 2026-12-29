@@ -638,3 +638,8 @@ tests/rmm_agent_update_one.php
 tests/instant_run.php
 tests/deploy_instant_delivery.sh
 tests/instant_run_live.php
+tests/credential_csv_formula_roundtrip.php
+tests/docs_web_access.php
+tests/outbound_url_guard.php
+tests/portal_contact_roles.php
+tests/unifi_redirect_guard.php

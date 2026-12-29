@@ -1037,8 +1037,9 @@ if (isset($_POST['add_contact'])) {
 
     $contact_name = sanitizeInput($_POST['contact_name']);
     $contact_email = sanitizeInput($_POST['contact_email']);
-    $contact_technical = intval($_POST['contact_technical'] ?? 0);
-    $contact_billing = intval($_POST['contact_billing'] ?? 0);
+    // Roles decide what the new person can see (billing pages, tickets, documents, other contacts): only the primary contact sets them.
+    $contact_technical = $session_contact_primary == 1 ? intval($_POST['contact_technical'] ?? 0) : 0;
+    $contact_billing = $session_contact_primary == 1 ? intval($_POST['contact_billing'] ?? 0) : 0;
 
     // flash_alert() text is printed as plain text, so show the name as typed (sanitizeInput() output carries SQL escapes)
     $contact_name_shown = strip_tags(trim((string) ($_POST['contact_name'] ?? '')));
@@ -1057,6 +1058,11 @@ if (isset($_POST['add_contact'])) {
     if (!in_array($contact_auth_method, ['', 'local', 'azure'], true)) {
         flash_alert("Invalid portal authentication method", 'danger');
         redirect('contact_add.php');
+    }
+
+    // A login is portal access: only the primary contact may create one, whatever was posted.
+    if ($session_contact_primary != 1) {
+        $contact_auth_method = '';
     }
 
     // Check the email isn't already in use (by a login, or by another contact in this department)
@@ -1135,7 +1141,7 @@ if (isset($_POST['edit_contact'])) {
     // password reset (client/login_reset.php matches on exactly those two fields) and own the
     // primary account. contact_edit.php only hides the Save button for these cases; the rule has
     // to be enforced here, since the button is not what stops a hand-crafted POST.
-    $sql = mysqli_query($mysqli,"SELECT contact_user_id, contact_email, user_auth_method, user_type, user_role_id FROM contacts LEFT JOIN users ON user_id = contact_user_id WHERE contact_id = $contact_id AND contact_client_id = $session_client_id AND contact_archived_at IS NULL AND contact_primary = 0 LIMIT 1");
+    $sql = mysqli_query($mysqli,"SELECT contact_user_id, contact_email, contact_technical, contact_billing, user_auth_method, user_type, user_role_id FROM contacts LEFT JOIN users ON user_id = contact_user_id WHERE contact_id = $contact_id AND contact_client_id = $session_client_id AND contact_archived_at IS NULL AND contact_primary = 0 LIMIT 1");
     $row = mysqli_fetch_assoc($sql);
 
     // A login that holds an agent role (user_role_id > 0) or is not a plain portal login is staff, not a customer: the portal never edits
@@ -1162,7 +1168,7 @@ if (isset($_POST['edit_contact'])) {
     // Login identity (email, auth method, the login row itself) is account-takeover material: changing a
     // peer's login email lets the new address pull a password reset (client/login_reset.php) and own that
     // account. Only the department's primary contact may change it. Any other (technical) contact can still
-    // edit the person's name and Billing/Technical flags, but the email and auth method stay exactly as
+    // edit the person's name, but the email, auth method and Billing/Technical flags stay exactly as
     // stored whatever was posted, and the users row is never written.
     // ASSUMPTION: a login row (users.user_id) is not shared across departments - one login belongs to exactly one
     // contact. The same-department rule is enforced through the contact (contact_client_id = session department), so
@@ -1172,6 +1178,8 @@ if (isset($_POST['edit_contact'])) {
     if (!$can_edit_login) {
         $contact_email = sanitizeInput($row['contact_email']);
         $contact_auth_method = sanitizeInput($row['user_auth_method'] ?? '');
+        $contact_technical = intval($row['contact_technical']);
+        $contact_billing = intval($row['contact_billing']);
     }
 
     // Check the email isn't already in use (same generic refusal and cross-department rule as add_contact: IT-DS-125)
@@ -1192,7 +1200,7 @@ if (isset($_POST['edit_contact'])) {
         mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = IF(user_email != '$contact_email' OR user_auth_method != '$contact_auth_method', NULL, user_password_reset_token), user_name = '$contact_name', user_email = '$contact_email', user_auth_method = '$contact_auth_method' WHERE user_id = $contact_user_id AND user_type = 2 AND user_role_id = 0 AND user_id != $session_user_id");
 
     // Else, create New User
-    } elseif ($contact_user_id == 0 && $contact_name && $contact_email && $contact_auth_method) {
+    } elseif ($contact_user_id == 0 && $contact_name && $contact_email && $contact_auth_method) {   // primary only (see above)
         $password_hash = secPasswordHash(randomString());
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 

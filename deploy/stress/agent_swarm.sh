@@ -4,9 +4,9 @@
 # own state directory, enrolled with a fleet token.
 #
 #   deploy/stress/agent_swarm.sh plan                                  # how many containers this host can carry
-#   deploy/stress/agent_swarm.sh up   --server https://mw-itflow.foleyit.com --token-file ./fleet.token --agent ./rivetit-agent-linux-amd64 --count 500
+#   deploy/stress/agent_swarm.sh up   --server https://mw-itflow.example.com --token-file ./fleet.token --agent ./rivetit-agent-linux-amd64 --count 500
 #   deploy/stress/agent_swarm.sh status
-#   deploy/stress/agent_swarm.sh sample --out swarm.csv --interval 60 [--probe https://mw-itflow.foleyit.com/api/v1/agent_checkin]   # run under tmux/nohup for 72 h
+#   deploy/stress/agent_swarm.sh sample --out swarm.csv --interval 60 [--probe https://mw-itflow.example.com/api/v1/agent_checkin]   # run under tmux/nohup for 72 h
 #   deploy/stress/agent_swarm.sh logs  [N]                             # tail of one container (default the first)
 #   deploy/stress/agent_swarm.sh down                                  # remove every swarm container (the devices stay on the server until you delete them there)
 #

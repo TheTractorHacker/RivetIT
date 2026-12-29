@@ -24,7 +24,7 @@
  *   Steps 3a-4 are skipped (and say so) until the 2.6.92 schema exists.
  *
  * Schedule (ops, once Phase 1 is verified): /etc/cron.d/mw-itflow-training
- *   15 5 * * * www-data /usr/bin/php /var/www/mw-itflow.foleyit.com/cron/training_cron.php >> /var/log/itflow_mw_training.log 2>&1
+ *   15 5 * * * www-data /usr/bin/php /var/www/mw-itflow.example.com/cron/training_cron.php >> /var/log/itflow_mw_training.log 2>&1
  * Runs once per UTC day (a second run the same day exits silently) unless --force. "Ran today"
  * is a stamp only THIS runner writes (next to its lock file), never the settings columns:
  * Admin > Training > Verify now writes those too, and a click in the evening (already the next

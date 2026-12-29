@@ -26,7 +26,16 @@
  * tables, by "this parent has no rows yet". Nothing is looked up by numeric id.
  */
 
-$app = getenv('RIVETIT_APP_DIR') ?: '/tmp/claude-0/-home-user-RivetIT/8339db22-55d4-5b6a-82d2-15f5d4fccf58/scratchpad/demo-app';
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "Run this seed from the command line.\n");
+    exit(1);
+}
+
+$app = rtrim((string) getenv('RIVETIT_APP_DIR'), '/');
+if ($app === '' || !is_file("$app/functions.php") || !is_file("$app/config.php")) {
+    fwrite(STDERR, "Set RIVETIT_APP_DIR to a RivetIT application directory.\n");
+    exit(1);
+}
 chdir($app . '/scripts');
 require_once $app . '/config.php';
 require_once $app . '/functions.php';

@@ -19,6 +19,13 @@ if (isset($_POST['add_ai_provider'])) {
         redirect();
     }
 
+    require_once __DIR__ . '/../../includes/outbound_url_guard.php';
+    $url_error = integrationUrlError(trim((string) $_POST['url']));
+    if ($url_error !== null) {
+        flash_alert($url_error, 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli,"INSERT INTO ai_providers SET ai_provider_name = '$provider', ai_provider_api_url = '$url', ai_provider_api_key = '$api_key'");
 
     $ai_provider_id = mysqli_insert_id($mysqli);
@@ -41,6 +48,13 @@ if (isset($_POST['edit_ai_provider'])) {
 
     if ($provider === '' || $url === '') {
         flash_alert("Provider Name and URL are required", 'error');
+        redirect();
+    }
+
+    require_once __DIR__ . '/../../includes/outbound_url_guard.php';
+    $url_error = integrationUrlError(trim((string) $_POST['url']));
+    if ($url_error !== null) {
+        flash_alert($url_error, 'error');
         redirect();
     }
 

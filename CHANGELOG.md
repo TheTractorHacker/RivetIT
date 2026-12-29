@@ -687,7 +687,7 @@ squeezed the department name into an ellipsis between 992 and 1399 px.
 - **Tests.** `tests/no_upstream_branding.php`, `tests/no_hardcoded_product_name.php`, `tests/company_logo_paths.php`, `tests/theme_accent_contrast.php`.
 - **Docs.** `docs/BRANDING-HANDOVER.md`: the branding inventory with file:line, which rules are shared (Core) or edition, and the hand-over list for RivetMSP.
 - **Known, not changed.** `guest/outtake_sign.php`, `guest/worksheet_sign.php` and `agent/modals/ticket/outtake_sign.php` contain legal wording and a fixed
-  `https://foleyit.com/ticket-terms` link written for one company. They need a setting for the terms text and URL; see `docs/BRANDING-HANDOVER.md`.
+  `https://example.com/ticket-terms` link written for one company. They need a setting for the terms text and URL; see `docs/BRANDING-HANDOVER.md`.
 
 ## [26.10.70] RivetIT — RivetCore 1.0.0-rc.35: the RivetPanel device-token ticket/chat API, shared design assets, Mesh node approval
 
@@ -2293,7 +2293,7 @@ administrator or Training manager switches it on; external video checks are on (
 ### Ops (after the database update; nothing is installed by the code)
 - Create the log first (a missing log file silently stops the job):
   `sudo install -o www-data -g adm -m 0640 /dev/null /var/log/itflow_mw_training_worker.log`
-- Dry runs as www-data: `sudo -u www-data php /var/www/mw-itflow.foleyit.com/cron/training_worker.php --task=daily --dry-run --force`
+- Dry runs as www-data: `sudo -u www-data php /var/www/mw-itflow.example.com/cron/training_worker.php --task=daily --dry-run --force`
   and `... --task=odoo --dry-run` (prints nothing while write-back is off).
 - `/etc/cron.d/mw-itflow-training-worker` (root, 0644): `--task=odoo` every 10 minutes and `--task=daily` at 05:40,
   both as www-data, appending to the log above (exact lines in the file header of `cron/training_worker.php`).

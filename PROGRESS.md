@@ -19,7 +19,7 @@ can resume across sessions. Updated as work lands, not retroactively.
   privacy (HR/Finance walled off) — this resolves the open question from earlier in
   the session about whether to strip department access boundaries. They stay, and get
   used for that purpose.
-- Deploy target: **live (`mw-itflow.foleyit.com`) as changes land**, not staging-first —
+- Deploy target: **live (`mw-itflow.example.com`) as changes land**, not staging-first —
   explicit user choice, aware of the risk of working unsupervised.
 
 **Working conventions for this build:**
@@ -243,7 +243,7 @@ Status: **not started** — Employee Portal (14), Polish (15). Not yet scoped in
 
 ## Session summary (2026-09-01, built while user was AFK)
 
-Shipped and deployed live to `mw-itflow.foleyit.com`, each verified before deploy (php -l on every
+Shipped and deployed live to `mw-itflow.example.com`, each verified before deploy (php -l on every
 touched file, a full db.sql import into a scratch database checked table-by-table, and for the two
 riskiest pieces — AuditService and PersonImportService/AssetAssignmentService — a real functional
 test against a live or scratch database before calling it done):

@@ -16,7 +16,7 @@
  * Admin > Training > Employee links (Odoo) (settings.config_training_odoo_sync_enabled, default 0).
  *
  * Schedule (ops, Phase 2 spec §6.3): /etc/cron.d/mw-itflow-training
- *   30 4 * * * www-data /usr/bin/php /var/www/mw-itflow.foleyit.com/cron/odoo_sync_cron.php >> /var/log/itflow_mw_odoo_sync.log 2>&1
+ *   30 4 * * * www-data /usr/bin/php /var/www/mw-itflow.example.com/cron/odoo_sync_cron.php >> /var/log/itflow_mw_odoo_sync.log 2>&1
  * Runs once per LOCAL day (config_training_odoo_sync_last_on) unless --force. Writes
  * config_training_odoo_sync_last_on / _last_result. On a failure (including a changed Odoo
  * target) it writes an app log line and notifies every admin once - only when the result line

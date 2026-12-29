@@ -698,12 +698,10 @@ if (isset($_POST['export_credentials_csv'])) {
         foreach ($export_rows as $row) {
             $credential_username = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
             $credential_password = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
-            // IR29: formula guard on the human-readable columns only (Name, Description, URI), written with the same ReportExport::cell()
-            // convention every other export uses. Username, Password and TOTP stay RAW on purpose: this file is also the import
-            // format, and an apostrophe prefixed to a password that starts with = + - @ would silently change the stored secret.
-            // Tradeoff: a name/description/URI that really starts with one of those characters gains a leading apostrophe after a
-            // round trip; the secret columns never change.
-            $lineData = array(\ITFlow\Reports\ReportExport::cell($row['credential_name']), \ITFlow\Reports\ReportExport::cell($row['credential_description']), $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), \ITFlow\Reports\ReportExport::cell($row['credential_uri']));
+            // IR29: formula guard on every column. Username, Password and TOTP use the reversible secretCell() because this file is also
+            // the import format: the importer strips that apostrophe again, so the stored secret never changes.
+            // Tradeoff: a name/description/URI that really starts with = + - @ gains a leading apostrophe after a round trip.
+            $lineData = array(\ITFlow\Reports\ReportExport::cell($row['credential_name']), \ITFlow\Reports\ReportExport::cell($row['credential_description']), \ITFlow\Reports\ReportExport::secretCell((string) $credential_username), \ITFlow\Reports\ReportExport::secretCell((string) $credential_password), \ITFlow\Reports\ReportExport::secretCell((string) decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null)), \ITFlow\Reports\ReportExport::cell($row['credential_uri']));
             fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
         }
 
@@ -789,11 +787,12 @@ if (isset($_POST["import_credentials_csv"])) {
                 $description = sanitizeInput($column[1]);
             }
             // User (the vault was checked as unlocked before the file was read: IT-DS-9)
-            $username = sanitizeInput(encryptCredentialEntry($column[2] ?? ''));
+            $username = sanitizeInput(encryptCredentialEntry(\ITFlow\Reports\ReportExport::secretFromCell((string) ($column[2] ?? ''))));
             // Pass
-            $password = sanitizeInput(encryptCredentialEntry($column[3] ?? ''));
+            $password = sanitizeInput(encryptCredentialEntry(\ITFlow\Reports\ReportExport::secretFromCell((string) ($column[3] ?? ''))));
             // OTP: sealed like every other OTP seed (IT-DS-95)
             if (isset($column[4]) && trim($column[4]) !== '') {
+                $column[4] = \ITFlow\Reports\ReportExport::secretFromCell($column[4]);
                 $totp = sanitizeInput(encryptOtpSecret(trim($column[4])));
             }
             // URL

@@ -4,6 +4,8 @@
  * API key is decrypted once in the constructor and never exposed to the browser.
  */
 
+require_once __DIR__ . '/outbound_url_guard.php';
+
 class TacticalRmmClient {
 
     private string $base_url;
@@ -41,6 +43,7 @@ class TacticalRmmClient {
 
     private function request(string $method, string $endpoint, array $body = []): array {
         $url = $this->base_url . $endpoint;
+        $guard = integrationCurlGuard($url);   // refused destinations throw; pinned, no redirects
         $ch  = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -50,7 +53,7 @@ class TacticalRmmClient {
                 'X-API-KEY: ' . $this->api_key,
                 'Content-Type: application/json',
             ],
-        ]);
+        ] + $guard);
         if ($method === 'POST') {
             curl_setopt($ch, CURLOPT_POST, true);
             curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
@@ -294,6 +297,11 @@ class TacticalRmmClient {
 
     public function deleteCheck(int $check_id): bool {
         $url = $this->base_url . '/checks/' . $check_id . '/';
+        try {
+            $guard = integrationCurlGuard($url);
+        } catch (RuntimeException $e) {
+            return false;
+        }
         $ch  = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -301,7 +309,7 @@ class TacticalRmmClient {
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_CUSTOMREQUEST  => 'DELETE',
             CURLOPT_HTTPHEADER     => ['X-API-KEY: ' . $this->api_key, 'Content-Type: application/json'],
-        ]);
+        ] + $guard);
         curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);

@@ -161,7 +161,16 @@ if (!function_exists('aiChat')) {
             ? intval($opts['max_tokens'])
             : 1500;
 
+        require_once __DIR__ . '/outbound_url_guard.php';
+        try {
+            $guard = integrationCurlGuard($url);   // refused destinations throw; pinned, no redirects
+        } catch (RuntimeException $e) {
+            $result['error'] = 'AI request failed: ' . $e->getMessage();
+            return $result;
+        }
+
         $ch = curl_init();
+        curl_setopt_array($ch, $guard);
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);

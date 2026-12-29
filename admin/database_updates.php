@@ -7095,7 +7095,7 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
          * to point at /agent/kb_media.php. Running it against an install whose
          * CODE has not been deployed yet turns every KB image on the agent
          * page, the department portal and the Android app into a 404 - measured
-         * on the live box 2026-09-08, where /var/www/mw-itflow.foleyit.com has
+         * on the live box 2026-09-08, where /var/www/mw-itflow.example.com has
          * no agent/kb_media.php and no client/kb_media.php at all, while
          * midwest_itflow.kb_articles holds 15 raw /uploads/kb/<id>/<name> URLs
          * across 3 rows that render correctly today.

@@ -213,15 +213,17 @@ A department's primary contact, and anyone with the **Technical** role, also see
 
 1. Go to **Technical → Contacts**. The list shows everyone in the department, with a **Roles** column.
 2. Select **New Contact** (1).
-3. Enter the **Name** and **Email**. Tick **Technical** only if the person should also get the Technical menu.
-4. Under **Portal authentication**, choose **No portal access** or **Local (Email and password)**. **Azure (Microsoft 365)** is offered only when IT has set up Microsoft sign-in.
+3. Enter the **Name** and **Email**. If you are the primary contact, tick **Technical** only if the person should also get the Technical menu.
+4. Primary contact only: under **Portal authentication**, choose **No portal access** or **Local (Email and password)**. **Azure (Microsoft 365)** is offered only when IT has set up Microsoft sign-in.
 5. Select **Add**.
 
 ![The department's Contacts page with New Contact marked 1 and the list marked 2](images/portal/15-contacts.png)
 
 *Figure 15 — Contacts. (1) New Contact; (2) everyone in the department.*
 
-A colleague added this way gets a random password that nobody knows. They must use **Forgot password?** on the sign-in page (only available when IT has set up outgoing mail), or ask IT to set a password for them. You cannot edit the primary contact or yourself from here.
+Only the primary contact sees the roles and **Portal authentication** fields. A colleague added by anyone else is a contact without roles or portal access.
+
+A colleague added with portal access gets a random password that nobody knows. They must use **Forgot password?** on the sign-in page (only available when IT has set up outgoing mail), or ask IT to set a password for them. You cannot edit the primary contact or yourself from here.
 
 ## Links you may receive without an account
 
@@ -258,7 +260,8 @@ IT may also send a sign-off link for finished work. It opens a page where the na
 | Assigned assets on Home | Yes | Yes |
 | Needs Attention list, attention and asset counts | No | Yes |
 | Technical menu (Contacts, Assets, Documents, Domains, Certificates, All tickets) | Not shown. Opening those pages signs them out | Yes |
-| Add colleagues to the portal | No | Yes |
+| Add colleagues as contacts | No | Yes |
+| Give a colleague a role or portal access | No | Primary contact only |
 | Approve a task | Only tasks open to any contact | Yes |
 
 ### Ticket statuses as employees see them
