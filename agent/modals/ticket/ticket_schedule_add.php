@@ -4,8 +4,10 @@ require_once '../../../includes/modal_header.php';
 
 $ticket_id = intval($_GET['ticket_id']);
 
-$sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_prefix, ticket_number, ticket_assigned_to FROM tickets WHERE ticket_id = $ticket_id LIMIT 1");
+$sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_prefix, ticket_number, ticket_assigned_to, ticket_client_id FROM tickets WHERE ticket_id = $ticket_id LIMIT 1");
 $row = mysqli_fetch_assoc($sql);
+$client_id = intval($row['ticket_client_id'] ?? 0);
+if ($client_id) enforceClientAccess();
 $ticket_prefix  = nullable_htmlentities($row['ticket_prefix']);
 $ticket_number  = intval($row['ticket_number']);
 $primary_tech   = intval($row['ticket_assigned_to']);

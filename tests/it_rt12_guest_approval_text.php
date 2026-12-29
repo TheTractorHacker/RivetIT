@@ -11,7 +11,7 @@ $q("DELETE FROM user_roles WHERE role_id = 991"); $q("INSERT INTO user_roles SET
 foreach (['task_approvals', 'tasks', 'notifications'] as $t) { $q("DELETE FROM $t"); }
 $q("INSERT INTO tasks SET task_id = 5, task_name = \"Fix O'Neil's <b>box</b>\", task_ticket_id = 0, task_project_id = 42");
 $q("INSERT INTO task_approvals SET approval_id = 7, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 90, approval_url_key = 'k3y', approval_task_id = 5");
-sec_run('guest/guest_post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 5, 'approval_id' => 7, 'approval_url_key' => 'k3y']]);
+sec_run('guest/guest_post.php', 'approve_ticket_task', ['approve_ticket_task' => 5, 'approval_id' => 7, 'approval_url_key' => 'k3y']);
 $n = mysqli_fetch_assoc($q("SELECT notification, notification_action FROM notifications ORDER BY notification_id DESC LIMIT 1")) ?: [];
 $ok(($n['notification'] ?? '') === "Guest approved task Fix O'Neil's <b>box</b>", 'project-only task: the notification is plain text with the raw name, no "ticket" (' . ($n['notification'] ?? '-') . ')');
 $ok(($n['notification_action'] ?? '') === 'project_details.php?project_id=42', 'and it links to the project, not ticket.php?ticket_id=0 (' . ($n['notification_action'] ?? '-') . ')');
