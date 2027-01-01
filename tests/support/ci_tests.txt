@@ -640,3 +640,4 @@ tests/deploy_instant_delivery.sh
 tests/instant_run_live.php
 tests/portal_billing_guest_approval.php
 tests/deploy_php_repo.sh
+tests/deploy_harden_checks.sh

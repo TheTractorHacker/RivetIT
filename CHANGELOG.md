@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **`harden.sh`** no longer reports at random that a service is missing, accepts a login rate-limit file that differs only in comments or spacing, and refuses a different zone before it changes or restarts anything.
 - Scheduled backups record the database version in the zip's `version.txt`; it read "N/A".
 - **Security:** in the department portal only the primary contact can give or remove a contact's Billing access. An e-mailed task approval is now confirmed with a button that sends a form, so opening the link alone approves nothing. The Add Schedule window checks your access to the ticket's department. predis is updated to 3.9.0 and Carbon to 3.17.0 (Composer audit).
 - **Instant Run now** (off by default): a job a person starts reaches an online computer within seconds instead of at the next check-in. It needs a small service and one web server route, which someone with root sets up once; nothing is applied by itself. Administration > Endpoint agent shows On, Off or Not reachable. While it is switched off, a server is not told its web server routes file is old. See docs/INSTANT_RUN.md.
