@@ -92,9 +92,9 @@
             ),
         ),
         'predis/predis' => array(
-            'pretty_version' => 'v3.8.1',
-            'version' => '3.8.1.0',
-            'reference' => '3eb6e58b2719ce9d0fe1b91e426b992f4756d339',
+            'pretty_version' => 'v3.9.0',
+            'version' => '3.9.0.0',
+            'reference' => '96e4f89bcf20ddb516b124d77f7138b8e9a8e330',
             'type' => 'library',
             'install_path' => __DIR__ . '/../predis/predis',
             'aliases' => array(),

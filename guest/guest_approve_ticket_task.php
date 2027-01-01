@@ -115,7 +115,12 @@ if ($approval_status !== 'pending') {
                 if ($approval_status == 'pending' && $guest_refusal !== '') { ?>
                     <strong>Action: </strong>This approval cannot be answered from this link. Please contact us.
                 <?php } elseif ($approval_status == 'pending') { ?>
-                    <strong>Action: </strong><a href="guest_post.php?approve_ticket_task=<?= $task_id ?>&approval_id=<?= $approval_id ?>&approval_url_key=<?= $url_key ?>" class="confirm-link text-bold">Approve Task</a>
+                    <strong>Action: </strong>
+                    <form action="guest_post.php" method="post" class="d-inline">
+                        <input type="hidden" name="approval_id" value="<?= $approval_id ?>">
+                        <input type="hidden" name="approval_url_key" value="<?= nullable_htmlentities($_GET['url_key']) ?>">
+                        <button type="submit" name="approve_ticket_task" value="<?= $task_id ?>" class="btn btn-success btn-sm">Approve Task</button>
+                    </form>
                 <?php } ?>
             </p>
 
