@@ -60,5 +60,10 @@ $ok($run && (int) $run['run_ok'] === 0 && str_contains((string) $run['run_error'
 unset($GLOBALS['backup_free_space']);
 $r = build_backup($mysqli, 'manual', "$tmp/out");
 $ok(is_file($r['path']) && (glob("$tmp/out/.*.partial*") ?: []) === [] && backup_zip_problem($r['path']) === '', 'with room, the backup is made under its final name and no partial file stays');
+// the cron jobs build without CURRENT_DATABASE_VERSION: version.txt takes the version from the settings table
+$want = (string) $mysqli->query('SELECT config_current_database_version FROM settings WHERE company_id = 1')->fetch_row()[0];
+$z = new ZipArchive(); $z->open($r['path']); $z->setPassword($GLOBALS['config_backup_passphrase']);
+$ok($want !== '' && !defined('CURRENT_DATABASE_VERSION') && str_contains((string) $z->getFromName('version.txt'), "DB Version: $want\n"), 'version.txt names the database version without the constant');
+$z->close();
 shell_exec('rm -rf ' . escapeshellarg($tmp));
 exit($fail ? 1 : 0);

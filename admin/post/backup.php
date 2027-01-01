@@ -763,6 +763,17 @@ function backup_zip_problem(string $path, array $expected = ['db.sql']): string 
     return $why;
 }
 
+/** The database version for version.txt. The cron jobs do not load CURRENT_DATABASE_VERSION, so it is read from the settings table there. */
+function backup_database_version(mysqli $mysqli): string {
+    if (defined('CURRENT_DATABASE_VERSION')) {
+        return (string) CURRENT_DATABASE_VERSION;
+    }
+    $r = $mysqli->query('SELECT config_current_database_version FROM settings WHERE company_id = 1 LIMIT 1');
+    $version = $r ? (string) ($r->fetch_row()[0] ?? '') : '';
+
+    return $version === '' ? 'N/A' : $version;
+}
+
 /**
  * Build a complete backup zip. Returns path to the zip (caller must delete temp files).
  * $type: 'manual' or 'auto'
@@ -819,7 +830,7 @@ function backup_write_zip(mysqli $mysqli, string $type, string $backupDir, strin
     $meta .= "Type: $type\n";
     $meta .= "Git Commit: $commitHash\n";
     $meta .= APP_NAME . " Version: " . (defined('APP_VERSION') ? APP_VERSION : 'N/A') . "\n";
-    $meta .= "DB Version: " . (defined('CURRENT_DATABASE_VERSION') ? CURRENT_DATABASE_VERSION : 'N/A') . "\n";
+    $meta .= "DB Version: " . backup_database_version($mysqli) . "\n";
     $meta .= "SHA256 db.sql: $dbSha\n";
     $meta .= "SHA256 uploads.zip: $upSha\n";
     if ($ledgerHead !== null) {
