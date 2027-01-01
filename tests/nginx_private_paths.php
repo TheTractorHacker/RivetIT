@@ -31,6 +31,10 @@ foreach (['deploy/templates/rivetit-locations.conf', 'docker/nginx.conf'] as $re
             $ok(in_array($h, $body, true), "$rel: /$loc/ repeats $h");
         }
     }
+    // a ^~ prefix skips the regex dotfile denies, so each static or upload folder repeats one
+    foreach (['uploads', 'plugins', 'fonts', 'css', 'js'] as $loc) {
+        $ok(preg_match('/location \^~ \/' . $loc . '\/ \{\n(?:\s*#[^\n]*\n)*\s*location ~ \/\\\\\. \{\s*deny all;/', $s) === 1, "$rel: /$loc/ refuses dot files");
+    }
 }
 $vhost = file_get_contents(__DIR__ . '/../deploy/templates/nginx-vhost.conf.template');
 $ok(strpos($vhost, 'include snippets/rivetit-locations.conf;') !== false && substr_count($vhost, "\n    location ") === 0, 'the per-site vhost template includes the shared routes file and holds no location of its own');

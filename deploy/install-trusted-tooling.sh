@@ -102,13 +102,16 @@ offsite_dropin() {
     # IT-RT21: a path that would make the sandbox meaningless is refused like a space: the directory of the rclone config must be at least two components deep and not a
     # system directory (OFFSITE_RCLONE_CONFIG=/rc.conf would make ReadWritePaths=-/ the whole filesystem, /etc/rclone.conf all of /etc), no "..", no quotes or backslashes.
     if [[ -n "${paths}" && "${paths}" != '!' ]]; then
-        local pp="${paths#-}"
-        case "${pp}" in
-            /|/etc|/usr|/var|/root|/boot|/bin|/sbin|/lib|/lib64|/sys|/proc|/dev|/run|/home|/opt|/srv|/tmp|/mnt|/media|/etc/|/usr/*|/boot/*|/bin/*|/sbin/*|/lib/*|/lib64/*|/sys/*|/proc/*|/dev/*) bad_path=1 ;;
-            *..*|*\"*|*\'*|*\\*) bad_path=1 ;;
-            /*/*) bad_path=0 ;;
-            *) bad_path=1 ;;
-        esac
+        local pp="${paths#-}" cand bad_path=0
+        # Judge the path as written, tidied ('//', '/./', a trailing '/') and with links resolved, so another spelling of '/' or a system folder is refused too.
+        for cand in "${pp}" "$(realpath -m -s -- "${pp}" 2>/dev/null || printf /)" "$(realpath -m -- "${pp}" 2>/dev/null || printf /)"; do
+            case "${cand}" in
+                /|/etc|/usr|/var|/root|/boot|/bin|/sbin|/lib|/lib64|/sys|/proc|/dev|/run|/home|/opt|/srv|/tmp|/mnt|/media|/etc/|/etc/systemd|/etc/systemd/*|/usr/*|/boot/*|/bin/*|/sbin/*|/lib/*|/lib64/*|/sys/*|/proc/*|/dev/*) bad_path=1 ;;
+                *..*|*\"*|*\'*|*\\*) bad_path=1 ;;
+                /*/*) ;;
+                *) bad_path=1 ;;
+            esac
+        done
         if [[ "${bad_path:-0}" -eq 1 ]]; then
             echo "WARNING: the off-site path '${pp}' is too broad or has unsafe characters for the sandbox (/, a system directory, '..', a quote or a backslash); no sandbox drop-in was written for ${u}." >&2
             paths=""
