@@ -58,6 +58,7 @@ tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh
 tests/deploy_backup_files.sh
 tests/deploy_config_temp_copies.sh
+tests/deploy_restore_temp_server.sh
 tests/deploy_cron_nginx_ds49_50.sh
 tests/deploy_cronmgr_helper_hardening.sh
 tests/deploy_cronmgr_installer.sh
@@ -582,6 +583,7 @@ tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
 tests/update_git_lock.php
+tests/update_git_slow.php
 tests/db_engine_mariadb.php
 tests/web_routes_notice.php
 tests/backup_write_check.php
@@ -633,4 +635,7 @@ tests/it_dead_ends_test.php
 tests/it_report_unassigned_test.php
 tests/deploy_install_server_checks.sh
 tests/rmm_agent_update_one.php
+tests/instant_run.php
+tests/deploy_instant_delivery.sh
+tests/instant_run_live.php
 tests/deploy_php_repo.sh

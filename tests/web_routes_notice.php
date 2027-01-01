@@ -21,5 +21,15 @@ foreach ([' --dry-run' => '[--domain][app.example.test][--dry-run]', ' --yes-dif
     $ok(shell_exec('sh -c ' . escapeshellarg(substr($cmd, strlen('sudo ')) . $flags)) === $want, "the flags reach the script:$flags");
 }
 $ok(!str_contains(WebRoutes::applyCommand($root, 'a b;rm -rf /', $copy), ';rm'), 'an odd domain is not put into the command');
+// a block of a switched-off feature does not make the installed file count as old
+$tpl = file_get_contents("$root/" . WebRoutes::TEMPLATE_PATH);
+$without = WebRoutes::withoutOptional($tpl, []);
+$ok($without !== $tpl && !str_contains($without, 'agent_instant') && str_contains($without, "# api/v1/.htaccess"), 'the instant block is left out while its switch is off');
+$ok(WebRoutes::withoutOptional($tpl, ['instant_on' => true]) === $tpl, 'and kept while it is on');
+foreach ([[$without, [], 'current'], [$without, ['instant_on' => true], 'outdated'], [$tpl, [], 'current'], [$tpl, ['instant_on' => true], 'current'], [$without . "# old\n", [], 'outdated']] as $i => [$installed, $ctx, $want]) {
+    file_put_contents("$copy/installed.conf", $installed);
+    $check = new \ITFlow\Ops\WebRouteCheck($root, 'app.example.test', $ctx, 'https', null, "$copy/installed.conf");
+    $ok($check->fileState() === $want, "installed file case $i: $want");
+}
 shell_exec('rm -rf ' . escapeshellarg($copy));
 exit($fails === 0 ? 0 : 1);

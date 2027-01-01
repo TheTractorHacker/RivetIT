@@ -82,6 +82,12 @@ switch (rivetRmmAutoStr('action', 40)) {
         $r = $api('POST', ['scripts', $id('script_id'), 'resign'], [], []);
         rivetRmmAutoDone($r, 'Signed ' . (int) ($r['data']['versions'] ?? 0) . ' version(s) again with the current signing key.', $ret);
 
+    case 'preview_run':
+        // The Run dialog's live count (js/rmm_scr.js): RivetCore counts what this target reaches now; nothing is queued
+        $sc = rivetRmmAutoReadScope('tgt', RIVET_RMM_SCR_TARGETS);
+        $r = $api('POST', ['runs', 'preview'], [], ['library_script_id' => $id('script_id'), 'target' => ['type' => $sc['type'], 'id' => $sc['id']]]);
+        rivetRmmAutoDone($r, rivetRmmScrReachWords((int) ($r['data']['device_count'] ?? 0), (int) ($r['data']['other_rmm_count'] ?? 0)), $ret);
+
     case 'run_script':
         $sid = $id('library_script_id') ?: $id('script_id');
         $ver = $id('script_version');
@@ -113,7 +119,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         if ($device > 0) {
-            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.', $ret);
+            rivetRmmAutoDone($r, rivetRmmInstantQueuedWords($mysqli, $device), $ret);
         }
         $d = (array) $r['data'];
         $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';
@@ -238,7 +244,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         if ((string) $tgt['type'] === 'device') {
-            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.' . $waitNote, $ranUrl);
+            rivetRmmAutoDone($r, rivetRmmInstantQueuedWords($mysqli, (int) $tgt['id']) . $waitNote, $ranUrl);
         }
         $d = (array) $r['data'];
         $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';

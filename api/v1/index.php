@@ -152,6 +152,12 @@ if ($resource === 'endpoint_console') {
     exit;
 }
 
+// Instant "Run now": the agent's waiting request is answered by the always-on service through its own web route (docs/INSTANT_RUN.md), never by PHP. Reaching
+// this line means the route is not there: a plain 404, before the Bearer parsing, so the agent's ticket is not treated (or counted) as a wrong API token.
+if ($resource === 'agent_instant') {
+    api_error(404, 'Not found');
+}
+
 // Device-credential endpoints: the built-in endpoint agent (enroll / check-in / jobs / update download, file transfer chunks, log batches, plus the token-gated installer download). Routed here, above the Bearer parsing and
 // above the pre-auth JSON body read below, because a device credential is not an api_tokens row and that body read has no size
 // ceiling. Each handler authenticates its caller, bounds its own body read and rate-limits itself (agent_device_api.php).

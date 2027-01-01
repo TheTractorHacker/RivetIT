@@ -92,7 +92,10 @@ function getSettingsSearchIndex(): array {
                 ['anchor' => 'automation-worker', 'label' => 'Automation worker',   'keywords' => ['training worker', 'last run']],
              ]],
          ]],
-        ['label' => 'Endpoint agent',           'keywords' => ['agent', 'endpoint', 'rmm', 'meshcentral', 'enrollment', 'remote', 'windows'],        'url' => '/admin/settings_endpoint_agent.php',    'visible' => true],
+        ['label' => 'Endpoint agent',           'keywords' => ['agent', 'endpoint', 'rmm', 'meshcentral', 'enrollment', 'remote', 'windows'],        'url' => '/admin/settings_endpoint_agent.php',    'visible' => true,
+         'sections' => [
+            ['anchor' => 'rmm-parts', 'label' => 'Parts of the RMM', 'keywords' => ['jobs', 'agent updates', 'monitoring', 'health and checks', 'performance readings', 'metrics', 'disk space scan', 'storage scan', 'other remote access', 'emergency stop', 'switch off']],
+         ]],
         ['label' => 'Remote access (MeshCentral) setup', 'keywords' => ['meshcentral', 'mesh', 'remote', 'remote access', 'wizard', 'login token', 'device group', 'certificate', 'pin'], 'url' => '/admin/settings_mesh_wizard.php', 'visible' => true],
         ['label' => 'Webhooks',                'keywords' => ['webhook', 'api', 'delivery log'],                                       'url' => '/admin/settings_webhooks.php',           'visible' => true],
         ['label' => 'Chat (Slack and Teams)',   'keywords' => ['slack', 'teams', 'chat', 'bot', 'virtual agent', 'slash command'],                                       'url' => '/admin/settings_chat.php',           'visible' => true],
@@ -180,14 +183,11 @@ function searchSettingsIndex(string $query, int $limit = 5): array {
             'subtitle' => 'Settings',
             'url' => $url,
         ];
-        if (count($matches) >= $limit) {
-            break;
-        }
     }
 
     // exact controls first; a page already listed for its own name is not repeated by them
     $urls = array_map(static fn (array $c): string => strtok($c['url'], '#'), $controls);
-    $matches = array_merge($controls, array_values(array_filter($matches, static fn (array $x): bool => !in_array(strtok($x['url'], '#'), $urls, true))));
+    $matches = array_slice(array_merge($controls, array_values(array_filter($matches, static fn (array $x): bool => !in_array(strtok($x['url'], '#'), $urls, true)))), 0, $limit);
 
     return $matches;
 }

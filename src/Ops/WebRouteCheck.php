@@ -77,10 +77,14 @@ final class WebRouteCheck
         return new self($appRoot, $baseUrl, $db ? self::mcpContext($db) : [], 'https', null, WebRoutes::INSTALLED_PATH, null, self::TTL, null, $why);
     }
 
-    /** @return array{mcp_ready:bool, mcp_builtin:bool, oidc_on:bool} */
+    /** @return array{mcp_ready:bool, mcp_builtin:bool, oidc_on:bool, instant_on:bool} */
     public static function mcpContext(\mysqli $db): array
     {
-        $ctx = ['mcp_ready' => false, 'mcp_builtin' => false, 'oidc_on' => false];
+        $ctx = ['mcp_ready' => false, 'mcp_builtin' => false, 'oidc_on' => false, 'instant_on' => false];
+        try {
+            $row = $db->query('SELECT features_json FROM endpoint_agent_settings WHERE id = 1')->fetch_row();
+            $ctx['instant_on'] = !empty((json_decode((string) ($row[0] ?? ''), true) ?: [])['instant_jobs']);
+        } catch (\Throwable) { /* treated as off */ }
         try {
             $ctx['oidc_on'] = (bool) \ITFlow\Oidc\OidcConfig::load($db)['enabled'];
         } catch (\Throwable) { /* treated as off */ }
@@ -122,9 +126,10 @@ final class WebRouteCheck
         if (!is_file($tpl) || !is_readable($tpl)) { return 'unreadable'; }
         if (!file_exists($this->installedPath)) { return 'absent'; }
         if (!is_readable($this->installedPath)) { return 'unreadable'; }
-        $a = @hash_file('sha256', $tpl);
-        $b = @hash_file('sha256', $this->installedPath);
-        return $a !== false && $a === $b ? 'current' : 'outdated';
+        $a = @file_get_contents($tpl);
+        $b = @file_get_contents($this->installedPath);
+        // The whole template, or the template without what a switched-off feature adds (WebRoutes::withoutOptional).
+        return $a !== false && $b !== false && ($a === $b || WebRoutes::withoutOptional($a, $this->context) === $b) ? 'current' : 'outdated';
     }
 
     /**

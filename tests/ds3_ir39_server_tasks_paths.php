@@ -38,4 +38,18 @@ mkdir("$copy/lib"); file_put_contents("$copy/lib/common.sh", "upload=(\"--upload
 $ok(str_starts_with(trustedToolingCommands('www-data', $app, $copy), "$copy/update.sh --app-dir=") && str_contains(trustedToolingCommands('www-data', $app, $copy), '--trust-commit=<commit id from the release page>'), 'with a root-owned copy, the copy refreshes itself');
 unlink("$copy/update.sh"); unlink("$copy/lib/common.sh"); rmdir("$copy/lib"); rmdir($copy);
 $ok(str_contains(trustedToolingCommands('www-data', $app, '/nonexistent'), 'git clone') && str_contains(trustedToolingCommands('www-data', $app, '/nonexistent'), '--web-user='), 'without one, a fresh download made by root');
+// the web server routes task has a command only with the root-owned tools; without them it is left out, never an empty box
+require_once $root . '/vendor/autoload.php';
+$check = (new ReflectionClass(\ITFlow\Ops\WebRouteCheck::class))->newInstanceWithoutConstructor();
+(new ReflectionProperty(\ITFlow\Ops\WebRouteCheck::class, 'appRoot'))->setValue($check, $root);
+(new ReflectionProperty(\ITFlow\Ops\WebRouteCheck::class, 'host'))->setValue($check, 'app.example.test');
+(new ReflectionProperty($class, 'webRoutes'))->setValue($svc, $check);
+$tasks = $svc->rootTasks();
+$ok(!in_array('', array_column($tasks, 'command'), true), 'no task has an empty command');
+$routes = array_values(array_filter($tasks, static fn (array $t): bool => $t['title'] === 'Bring the web server routes up to date'));
+if ($check->command() === '') {
+    $ok($routes === [] && str_contains($tasks[0]['why'], 'Install it first to bring the web server routes up to date'), 'without the tools the routes task is left out and the install task says so');
+} else {
+    $ok(count($routes) === 1 && $routes[0]['command'] === $check->command(), 'with the tools the routes task gives the command');
+}
 exit($fails > 0 ? 1 : 0);

@@ -1,5 +1,4 @@
 <?php
-if (defined('FROM_POST_HANDLER')) return;
 /*
  * Administration > Endpoint agent > Vulnerability scanning: the `vulnerability_scan` switch of RivetCore's engine (docs/rmm/VULNERABILITIES.md in the package),
  * what switching it on does, and what it has really checked so far. "Not checked" is never shown as "no problems".

@@ -3862,6 +3862,9 @@ function fetchUpdates() {
     $update_ref    = escapeshellarg("$update_remote/$repo_branch");
     if (releaseGitRepoGuard(__DIR__) === null) {
         exec("timeout 15 " . releaseGitCmdIn(__DIR__) . " " . releaseGitFetchArgs() . " 2>&1", $output, $result);
+        if ($result === 124) {
+            $output = [releaseTooSlow('finish fetching', 15)];   // a page view waits less than Update App does
+        }
     }
     $latest_version  = exec(releaseGitCmdIn(__DIR__) . " rev-parse $update_ref");
     $current_version = exec(releaseGitCmdIn(__DIR__) . " rev-parse HEAD");

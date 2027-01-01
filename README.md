@@ -238,7 +238,8 @@ A new install only allows sign-in over HTTPS. To try it on plain `http://localho
 
 The stack runs nginx, PHP-FPM, Redis and the cron loop in `rivetit-web` and MariaDB in `rivetit-db`. The
 app code is bind-mounted from the checkout, so `config.php`, `uploads/` and `backups/` persist on the host
-and `git pull` + `docker compose up -d --build` is the update path. The container does not terminate TLS or
+and `git pull` + `docker compose up -d --build` is the update path. A plain pull can refuse because Composer
+rewrote files under `vendor/`: restore them first, as in [Updating](docs/DEPLOYMENT.md#5-updating). The container does not terminate TLS or
 harden the host: put a reverse proxy in front of it for anything beyond local evaluation. To start from a
 `deploy/backup.sh` backup instead of a fresh install, see `RESTORE_FROM` in `.env.example`.
 

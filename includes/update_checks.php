@@ -22,9 +22,17 @@ function updateCheckGit(string $dir, array $args): array
 {
     $out = [];
     $code = 1;
-    @exec('LC_ALL=C timeout 10 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+    @exec('LC_ALL=C timeout ' . UPDATE_CHECK_GIT_SECONDS . ' ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+    if ($code === 124) {
+        throw new UpdateGitTooSlow(releaseTooSlow('answer', UPDATE_CHECK_GIT_SECONDS));
+    }
 
     return [$code, $out];
+}
+
+/** A git check hit its time limit: nothing it would have told can be concluded. */
+final class UpdateGitTooSlow extends \RuntimeException
+{
 }
 
 function updateCheckWebUser(): string
@@ -38,9 +46,21 @@ function updateCheckWebUser(): string
 /** @return list<array{id:string,title:string,status:string,detail:string,fix:string}> */
 function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $latestDbVersion = null, ?\mysqli $db = null): array
 {
+    $checks = [];
+    try {
+        updateChecksRun($checks, $dir, $currentDbVersion, $latestDbVersion, $db);
+    } catch (UpdateGitTooSlow $e) {
+        $checks[] = ['id' => 'slow', 'title' => 'Git answers in time', 'status' => 'fail', 'detail' => $e->getMessage(), 'fix' => 'Wait until the server is less busy, then reload this page.'];
+    }
+
+    return $checks;
+}
+
+/** updateChecks() without the time-limit handling: adds to $checks as it goes. */
+function updateChecksRun(array &$checks, string $dir, ?string $currentDbVersion, ?string $latestDbVersion, ?\mysqli $db): void
+{
     $dir = rtrim($dir, '/');
     $user = updateCheckWebUser();
-    $checks = [];
     $add = static function (string $id, string $title, string $status, string $detail, string $fix = '') use (&$checks): void {
         $checks[] = ['id' => $id, 'title' => $title, 'status' => $status, 'detail' => $detail, 'fix' => $fix];
     };
@@ -51,13 +71,13 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     if ($execOff) {
         $add('exec', 'PHP can run git', 'fail', 'The PHP function exec() is switched off, so the updater cannot run git at all.', 'Remove "exec" from disable_functions in the PHP configuration (php.ini or the php-hardening.ini file), then restart PHP-FPM.');
 
-        return $checks;
+        return;
     }
     [$code, $out] = updateCheckGit($dir, ['--version']);
     if ($code !== 0) {
         $add('git', 'Git is installed', 'fail', 'Git did not run as ' . $user . '.', 'Install git (for example: apt install git) and make sure it is in the web server\'s PATH.');
 
-        return $checks;
+        return;
     }
     $add('git', 'Git is installed', 'ok', trim((string) ($out[0] ?? 'git')) . ', run as ' . $user . '.');
 
@@ -65,7 +85,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     if (!is_dir($dir . '/.git') && !is_file($dir . '/.git')) {
         $add('repo', 'This folder is a git checkout', 'fail', 'There is no .git folder here, so there is nothing to update from.', (defined('APP_NAME') ? APP_NAME : 'This app') . ' updates itself from git. Install it with git clone, or update with the deploy script instead.');
 
-        return $checks;
+        return;
     }
     [$code, $out] = updateCheckGit($dir, ['rev-parse', '--is-inside-work-tree']);
     $text = trim(implode(' ', $out));
@@ -163,7 +183,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
                 continue;
             }
             $path = trim(substr($line, 2));
-            if (str_starts_with($path, 'vendor/composer')) {
+            if (str_starts_with($path, 'vendor/') || str_starts_with($path, 'plugins/vendor/')) {
                 $generated[] = $path;
             } else {
                 $other[] = $path;
@@ -172,10 +192,10 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         if ($generated) {
             // Composer rewrites these on EVERY update (the post-update `composer install`), and Update App restores them before it pulls, so
             // they differ after every update by design. That is a note, not a warning: nothing needs fixing.
-            $add('composer', 'Composer files are clean', 'info', count($generated) . ' generated file(s) under vendor/composer differ from the release (for example ' . $generated[0] . '). Composer rewrites them after every update; this is normal.',
+            $add('composer', 'Composer files are clean', 'info', count($generated) . ' generated file(s) under vendor/ differ from the release (for example ' . $generated[0] . '). Composer rewrites them after every update; this is normal.',
                 'Nothing to do: Update App puts them back automatically before it pulls.');
         } else {
-            $add('composer', 'Composer files are clean', 'ok', 'vendor/composer matches the release.');
+            $add('composer', 'Composer files are clean', 'ok', 'vendor/ matches the release.');
         }
         if ($other) {
             $add('dirty', 'No hand-edited files', 'warn', count($other) . (count($other) === 1 ? ' tracked file was' : ' tracked files were') . ' changed on this server (for example ' . $other[0] . '). A normal update may refuse to overwrite them.',
@@ -242,7 +262,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         $add($c['id'], $c['title'], $c['status'], $c['detail'], $c['fix']);
     }
 
-    return $checks;
+    return;
 }
 
 /**

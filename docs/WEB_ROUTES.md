@@ -61,7 +61,9 @@ or installed templates from there, a compromised web user could get root. So:
      fastcgi snippets, `load_module`, `lua*`/`*_by_lua*`, `perl*`, `js_*`/`njs`, `proxy_pass`, `alias`, `root`,
      `rewrite`, `set`, `ssi`, `sub_filter`, a literal `fastcgi_pass` socket (it must be `$rivetit_php`), a script
      path outside `$document_root`, any `fastcgi_param` but `SCRIPT_FILENAME`/`SCRIPT_NAME`, a header with a
-     request variable, a `return` that is not 403/404 or a redirect to a path on this site;
+     request variable, a `return` that is not 403/404 or a redirect to a path on this site. The one exception:
+     `location = /api/v1/agent_instant` ([INSTANT_RUN.md](INSTANT_RUN.md)) may use `proxy_pass`, and only when the
+     whole block is, directive for directive, the one written into the validator (a fixed local Unix socket);
    * a converted vhost may differ from the installed one **only** by registry-defined location blocks, an old
      shared-snippet include, and the managed block (`set $rivetit_php <socket under /run, /var/run or /tmp>`,
      `set $rivetit_hsts <empty or the standard value>`, `include <the routes file>`): everything else, other
@@ -191,6 +193,7 @@ and an optional condition (for example "only when MCP built-in sign-in is on"). 
 | `config_dir` | `^~ /config/` | Refuse the config folder. | Basic site security | GET `/config/rivetit-route-check` -> 403 |
 | `tcpdf_tools` | `^~ /plugins/TCPDF/tools/` | Refuse the TCPDF tools folder. | Basic site security | GET `/plugins/TCPDF/tools/rivetit-route-check` -> 403 |
 | `api_v1_leaf_scripts` | `~ ^/api/v1/.+/.+\.php$` | The legacy per-resource API scripts must not be reachable; only the router is (pentest). | API | GET `/api/v1/rivetit/route-check.php` -> 403 |
+| `agent_instant` | `= /api/v1/agent_instant` | Instant Run now: the agents' waiting requests go to the always-on service on a Unix socket, not to PHP ([INSTANT_RUN.md](INSTANT_RUN.md)). | Instant Run now | none (not observable by a harmless request) |
 | `api_v1` | `/api/v1/` | API v1 clean URLs go to the front controller. | API | none (not observable by a harmless request) |
 | `api_v2` | `/api/v2/` | API v2 clean URLs go to the front controller. | API | none (not observable by a harmless request) |
 | `htaccess` | `~ /\.ht` | Never serve .htaccess and friends. | Basic site security | none (not observable by a harmless request) |

@@ -150,6 +150,7 @@ _PREFLIGHT_TEMP_PID=""
 _PREFLIGHT_TEMP_DEFAULTS=""
 _PREFLIGHT_TEMP_ERR=""
 _preflight_drop_scratch() {
+    local left=""
     if [[ -n "${_PREFLIGHT_CHILD}" ]]; then
         kill "${_PREFLIGHT_CHILD}" 2>/dev/null || true
         wait "${_PREFLIGHT_CHILD}" 2>/dev/null || true
@@ -173,6 +174,7 @@ _preflight_drop_scratch() {
         _PREFLIGHT_TEMP_PID=""
     fi
     if [[ -n "${_PREFLIGHT_TEMP_DIR}" ]]; then
+        left="$(_preflight_server_pids "${_PREFLIGHT_TEMP_DIR}")"
         rm -rf -- "${_PREFLIGHT_TEMP_DIR}" 2>/dev/null || true
         _PREFLIGHT_TEMP_DIR=""
     fi
@@ -180,6 +182,18 @@ _preflight_drop_scratch() {
         rm -rf -- "${_PREFLIGHT_CTL_DIR}" 2>/dev/null || true
         _PREFLIGHT_CTL_DIR=""
     fi
+    # last: a log pipe that is already gone must not cost any of the cleanup above
+    [[ -z "${left}" ]] || warn "The temporary test database server is still running (process ${left}). It has no network port; stop it with: sudo kill ${left}"
+}
+
+# _preflight_server_pids DIR: the processes (space separated) that still use DIR/data as their data directory. The argument is read from a
+# pipe, so this search does not find itself.
+_preflight_server_pids() {
+    local f out=""
+    while IFS= read -r f; do
+        f="${f#/proc/}"; out+="${f%/cmdline} "
+    done < <(printf -- '--datadir=%s/data\n' "$1" | grep -lzxF -f - /proc/[0-9]*/cmdline 2>/dev/null || true)
+    printf '%s' "${out% }"
 }
 
 # _preflight_tail FILE: the last lines of a log for an error message. The logs of the temporary server live in the root-only control folder (the
@@ -245,6 +259,14 @@ _preflight_pick_svc_user() {
 # IT-RT5: as root the installer and the server are run AS the service account (setpriv drops privileges BEFORE the program starts); --user is never
 # passed. mariadb-install-db --user as root chowns the live server's PAM helper folder to that account and makes it setuid root, and an
 # AppArmor-confined mariadbd has no setuid/setgid capability, so --user could not even start there.
+# _preflight_sweep_leftovers BASE: a restore that was killed outright (SIGKILL, power loss) runs no cleanup and leaves its two folders. Removes the ones
+# with exactly these names that are real directories, owned by the account running the restore and unchanged for a day; none while a temporary
+# server is running.
+_preflight_sweep_leftovers() {
+    ! pgrep -f '(mariadbd|mysqld) .*/rivetit-restore-test\.' >/dev/null 2>&1 || return 0
+    find "${1%/}/" -mindepth 1 -maxdepth 1 -type d -uid "$(id -u)" -mmin +1440 \
+        \( -name 'rivetit-restore-test.??????' -o -name 'rivetit-restore-ctl.??????' \) -exec rm -rf -- {} + 2>/dev/null || true
+}
 _preflight_start_temp_instance() {
     local dump="$1" target_defaults="${2:-}" server="" installer="" base d c need_kb have_kb dump_kb i svc_user="" svc_uid="" svc_gid="" priv=() pw datadir=""
     for server in mariadbd mysqld; do command_exists "${server}" && break; server=""; done
@@ -253,6 +275,7 @@ _preflight_start_temp_instance() {
     [[ -n "${installer}" ]] || { _PREFLIGHT_TEMP_ERR="no mariadb-install-db on PATH (the database server package is missing)"; return 1; }
     base="${RIVETIT_RESTORE_TMPDIR:-${TMPDIR:-/var/tmp}}"
     [[ -d "${base}" && -w "${base}" ]] || { _PREFLIGHT_TEMP_ERR="${base} is not a writable directory (set RIVETIT_RESTORE_TMPDIR)"; return 1; }
+    _preflight_sweep_leftovers "${base}"
     dump_kb=$(( ($(stat -c %s -- "${dump}") + 1023) / 1024 ))
     need_kb=$(( dump_kb * 4 + 400 * 1024 ))
     have_kb="$(df -Pk -- "${base}" | awk 'NR==2{print $4}')"
@@ -276,7 +299,7 @@ _preflight_start_temp_instance() {
         svc_user="${_PREFLIGHT_SVC_USER}"
         svc_uid="$(id -u "${svc_user}")"; svc_gid="$(id -g "${svc_user}")"
         command_exists setpriv || { _PREFLIGHT_TEMP_ERR="setpriv (util-linux) is needed to run the temporary server without root"; return 1; }
-        priv=(rivetit_unlocked setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
+        priv=(setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
         chown root:root "${d}"; chmod 711 "${d}"
         install -d -o "${svc_uid}" -g "${svc_gid}" -m 700 "${d}/data" "${d}/tmp" "${d}/run"
     else
@@ -291,7 +314,7 @@ _preflight_start_temp_instance() {
     local inst_auth=(--auth-root-authentication-method=socket "--auth-root-socket-user=${sock_user}")
     # (test hook: RIVETIT_RESTORE_TEMP_AUTH=normal makes the first attempt fail, to exercise the fallback on a server that has socket authentication)
     [[ "${RIVETIT_RESTORE_TEMP_AUTH:-socket}" != "normal" ]] || inst_auth=(--rt6-force-the-fallback)
-    "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" "${inst_auth[@]}" --skip-test-db >"${c}/install.log" 2>&1 \
+    rivetit_unlocked "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" "${inst_auth[@]}" --skip-test-db >"${c}/install.log" 2>&1 \
         || {
             # IT-RT8: fall back to password authentication ONLY when the server did not know the socket-auth option; any other failure (AppArmor, a locked
             # file, no disk) would fail the same way again after another 30 s, and its real message is in the [ERROR] lines, not in the closing help text
@@ -301,14 +324,16 @@ _preflight_start_temp_instance() {
             fi
             auth="normal"
             find "${d}/data" -mindepth 1 -delete 2>/dev/null || true
-            "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >>"${c}/install.log" 2>&1 \
+            rivetit_unlocked "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >>"${c}/install.log" 2>&1 \
                 || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_errlines "${c}/install.log" | tr '\n' ' ')"; return 1; }
         }
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
-    "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
+    # Not through rivetit_unlocked: a function started with "&" runs in a subshell of its own, so "$!" would be that subshell, and stopping it
+    # would leave the server running. This subshell closes the lock handles and then becomes the server (exec), which "$!" therefore names.
+    ( rivetit_close_locks; exec "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
         --symbolic-links=0 --default-time-zone='+00:00' --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
-        --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
+        --local-infile=0 --secure-file-priv="${d}/tmp" ) >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
     # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An
     # empty password= line also beats an exported MYSQL_PWD.
@@ -2399,12 +2424,18 @@ rivetit_group_write_shared() {
 # rivetit_unlocked CMD...: every switch to another account goes through this. The command gets no handle on the tools' locks: a process
 # it leaves behind could otherwise hold one and block every later backup, restore and update.
 rivetit_unlocked() {
-    ( for _f in /proc/"${BASHPID}"/fd/*; do
-          case "$(readlink -- "${_f}" 2>/dev/null)" in
-              */tools.lock|*/refresh.lock) _n="${_f##*/}"; exec {_n}<&- ;;
-          esac
-      done
+    ( rivetit_close_locks
       "$@" )
+}
+
+# rivetit_close_locks: closes this shell's handles on the tools' locks. Only in a subshell: the caller's own locks must stay held.
+rivetit_close_locks() {
+    local _f _n
+    for _f in /proc/"${BASHPID}"/fd/*; do
+        case "$(readlink -- "${_f}" 2>/dev/null)" in
+            */tools.lock|*/refresh.lock) _n="${_f##*/}"; exec {_n}<&- ;;
+        esac
+    done
 }
 
 # ignore_git_filemode APP_DIR [OWNER]: install.sh's set_file_permissions rewrites every file to 640/750, which git sees as

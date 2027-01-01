@@ -1,5 +1,4 @@
 <?php
-if (defined('FROM_POST_HANDLER')) return;
 /*
  * The switches and named fields of the settings pages, read from the pages' own source, so the settings search cannot go stale: a label added to a page is
  * found without anyone listing it. Only fixed label text is read (a label that is built by PHP is skipped). The result opens the page at that control.

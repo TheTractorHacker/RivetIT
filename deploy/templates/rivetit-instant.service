@@ -1,0 +1,39 @@
+# Instant "Run now" (docs/INSTANT_RUN.md). Written by deploy/install-instant-delivery.sh from the root-owned copy of the tools; it fills in the @...@ names.
+[Unit]
+Description=RivetIT instant job delivery for the RMM agents (local sockets only)
+After=network.target
+
+[Service]
+Type=simple
+# The account PHP-FPM runs as: it and the application share the directory below. Never root. The code it runs comes from the application folder, with exactly
+# that account's rights.
+User=@USER@
+Group=@GROUP@
+ExecStart=@PHP@ @APP_DIR@/vendor/rivet/rivet-core/scripts/rmm-instant-hub.php --dir=/run/rivetit-instant
+Restart=always
+RestartSec=2
+# Picks up the new code of an update made in the browser; tickets survive a restart, so the agents come back by themselves.
+RuntimeMaxSec=1d
+KillMode=mixed
+TimeoutStopSec=10
+RuntimeDirectory=rivetit-instant
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+IPAddressDeny=any
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
