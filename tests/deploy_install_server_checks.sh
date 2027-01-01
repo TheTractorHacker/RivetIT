@@ -98,10 +98,10 @@ fn() { sed -n "/^$1() {/,/^}/p" "${repo}/deploy/install.sh"; }
 run_install() {
     bash -c 'set -euo pipefail
         die() { echo "DIE $*"; exit 1; }; info() { :; }; warn() { :; }; success() { :; }; announce() { :; }
-        source "$1"; eval "$2"
+        source "$1"; source "${1%/*}/php_repo.sh"; eval "$2"
         package_installed() { [[ "$1" != nginx && "$1" != php* ]]; }
         ensure_service() { :; }; service_is_active() { return 0; }
-        PHP_VERSION=8.5 OS_ID=ubuntu REQUIRED_BASE_PACKAGES=(nginx mariadb-server) REQUIRED_PHP_PACKAGES=(php8.5-fpm)
+        PHP_VERSION=8.5 OS_ID=ubuntu OS_CODENAME=noble REQUIRED_BASE_PACKAGES=(nginx mariadb-server) REQUIRED_PHP_PACKAGES=(php8.5-fpm)
         install_packages' _ "${repo}/deploy/lib/pkg_guard.sh" "$(fn check_packages; fn apt_install_if_missing; fn install_packages)" 2>&1
 }
 sim "Remv mysql-server [8.0]"; out="$(APT_CACHE_RC=1 run_install)"; is "install.sh stops on a removal" "$?" 1

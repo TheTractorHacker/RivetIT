@@ -35,7 +35,7 @@ $portal = function (int $id, int $contactId, string $key, string $email = 'rec@d
     return sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key, 'csrf_token' => 't']],
         ['session_client_id' => 1, 'session_contact_id' => $contactId, 'session_user_id' => $login, 'session_contact_email' => addslashes($email), 'contact' => ['contact_email' => $email]]);
 };
-$guest = fn(int $id, string $key) => sec_run('guest/guest_post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key]]);
+$guest = fn(int $id, string $key) => sec_run('guest/guest_post.php', 'approve_ticket_task', ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key]);
 $blocked = fn() => count(array_filter($GLOBALS['T_log'], fn($l) => ($l[1] ?? '') === 'Blocked'));
 // the two "link opens nothing" cases end the handler in exit("Cannot find/approve that task"): each runs in a child of this script and prints its own verdict
 if (in_array($argv[1] ?? '', ['g4', 'g8'], true)) {

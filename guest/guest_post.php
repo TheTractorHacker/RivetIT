@@ -127,7 +127,8 @@ if (isset($_POST['add_ticket_csat_comment'], $_POST['url_key'])) {
 
 }
 
-if (isset($_GET['approve_ticket_task'])) {
+// POST only: a plain GET (mail scanner, link preview, prefetch) must not approve anything.
+if (isset($_POST['approve_ticket_task'])) {
 
     // IT-RT16: the same answer rule as the portal (includes/portal_approval_guard.php clientApprovalAnswerReason): a BOUND approval is answered only through the link key of one of
     // its recorded recipients (the shared approval_url_key, which the portal shows to contacts, opens nothing), the recipient contact must still have the e-mail address and
@@ -135,9 +136,9 @@ if (isset($_GET['approve_ticket_task'])) {
     // in the signed-in portal only. A refusal is audited and the approval stays pending.
     require_once __DIR__ . '/../includes/portal_approval_guard.php';
 
-    $task_id = intval($_GET['approve_ticket_task']);
-    $approval_id = intval($_GET['approval_id']);
-    $url_key_raw = (string) ($_GET['approval_url_key'] ?? '');
+    $task_id = intval($_POST['approve_ticket_task']);
+    $approval_id = intval($_POST['approval_id'] ?? 0);
+    $url_key_raw = (string) ($_POST['approval_url_key'] ?? '');
     $url_key = sanitizeInput($url_key_raw);
 
     $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND " . guestApprovalKeyCondition($mysqli, $url_key) . " AND approval_status = 'pending' AND approval_scope = 'client'"));
