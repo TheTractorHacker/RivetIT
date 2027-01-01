@@ -57,7 +57,7 @@ $portal = function (int $id, string $key, string $email = 'rec@dept.example', in
     return sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key, 'csrf_token' => 't']],
         ['session_client_id' => 1, 'session_contact_id' => 301, 'session_user_id' => $login, 'session_contact_email' => addslashes($email), 'contact' => ['contact_email' => $email]]);
 };
-$guest = fn(int $id, string $key) => sec_run('guest/guest_post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key]]);
+$guest = fn(int $id, string $key) => sec_run('guest/guest_post.php', 'approve_ticket_task', ['approve_ticket_task' => 801, 'approval_id' => $id, 'approval_url_key' => $key]);
 
 // ---- guest cases run in their own process: `php this-file <case>`; the child builds the fixture, runs the REAL guest handler and prints "VERDICT PASS|FAIL <label>"
 $guestCases = [

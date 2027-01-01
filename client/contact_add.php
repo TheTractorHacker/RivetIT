@@ -62,7 +62,7 @@ if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
                 <div class="col-md-4">
                     <div class="form-group">
                         <div class="form-check form-check">
-                            <input type="checkbox" class="form-check-input" id="contactBillingCheckbox" name="contact_billing" value="1">
+                            <input type="checkbox" class="form-check-input" id="contactBillingCheckbox" name="contact_billing" value="1"<?php if ($session_contact_primary != 1) { echo ' disabled'; } ?>>
                             <label class="form-check-label" for="contactBillingCheckbox">Billing</label>
                         </div>
                     </div>

@@ -97,7 +97,7 @@ if ($row) {
                 <div class="col-md-4">
                     <div class="form-group">
                         <div class="form-check form-check">
-                            <input type="checkbox" class="form-check-input" id="contactBillingCheckbox" name="contact_billing" value="1" <?php if ($contact_billing == 1) { echo "checked"; } ?>>
+                            <input type="checkbox" class="form-check-input" id="contactBillingCheckbox" name="contact_billing" value="1" <?php if ($contact_billing == 1) { echo "checked"; } if ($session_contact_primary != 1) { echo ' disabled'; } ?>>
                             <label class="form-check-label" for="contactBillingCheckbox">Billing</label>
                         </div>
                     </div>

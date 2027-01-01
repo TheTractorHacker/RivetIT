@@ -10,7 +10,7 @@ $q("DELETE FROM user_roles WHERE role_id = 991"); $q("INSERT INTO user_roles SET
 foreach (['task_approvals', 'tasks', 'notifications'] as $t) { $q("DELETE FROM $t"); }
 $q("INSERT INTO tasks SET task_id = 5, task_name = 'T', task_ticket_id = 1");
 $q("INSERT INTO task_approvals SET approval_id = 7, approval_scope = 'client', approval_type = 'specific', approval_required_user_id = 10, approval_status = 'pending', approval_created_by = 90, approval_url_key = 'k3y', approval_task_id = 5");
-$get = ['__get' => ['approve_ticket_task' => 5, 'approval_id' => 7, 'approval_url_key' => 'k3y']];
+$get = ['approve_ticket_task' => 5, 'approval_id' => 7, 'approval_url_key' => 'k3y'];
 $st = fn() => mysqli_fetch_assoc($q("SELECT approval_status, approval_approved_by FROM task_approvals WHERE approval_id = 7"));
 
 $r = sec_run('guest/guest_post.php', 'approve_ticket_task', $get);
