@@ -13,6 +13,7 @@ require_once "../includes/rmm_bootstrap.php";
 
 require_once "../includes/database_version.php";
 require_once "../includes/update_checks.php";
+require_once "../includes/php_repo.php";
 require_once "../includes/core_migrations.php";
 require_once "../includes/rmm_bootstrap.php";   // rivetRmmModule(), for the RMM data store tile below
 
@@ -330,6 +331,16 @@ $changelog_link = APP_CHANGELOG_URL !== ''
             </div>
         </div>
     </section>
+
+    <?php $ppa_files = phpRepoFrozenPpaFiles();
+    if ($ppa_files) { ?>
+        <div class="alert alert-warning mb-3" id="update-php-repo" role="alert">
+            <strong>PHP comes from a frozen package source.</strong> This server still uses ppa:ondrej/php
+            (<?= $h(implode(', ', $ppa_files)) ?>), which gets no more PHP security updates. Nothing is switched automatically.
+            In a terminal on the server:
+            <pre class="small mt-1 mb-0"><?= $h(phpRepoFrozenPpaCommands(phpRepoOsCodename())) ?></pre>
+        </div>
+    <?php } ?>
 
     <?php if ($route_hint !== null) { ?>
         <div class="alert alert-warning mb-3">

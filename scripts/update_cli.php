@@ -101,6 +101,10 @@ if (count($options) === 0) {
     $options['update'] = true;
 }
 
+// A server still on the frozen ppa:ondrej/php is told so (on stderr). Nothing is switched.
+require_once __DIR__ . '/../includes/php_repo.php';
+fwrite(STDERR, phpRepoFrozenPpaNotice());
+
 // Checked before anything changes, and ahead of functions.php (which may load code an old PHP cannot). Before a pull the problem is just
 // reported. Before database steps (the first update to this release runs this file only from here on: the old updater has already
 // pulled) it also checks PHP and says how to go back.
