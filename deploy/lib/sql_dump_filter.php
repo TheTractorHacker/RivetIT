@@ -296,7 +296,9 @@ final class RivetSqlDumpFilter
 
     public function fail(string $why): never
     {
-        throw new RuntimeException('line ' . $this->line() . ': ' . $why);
+        // $why may quote the file: what reaches a terminal or a page is printable and bounded (the longest own message is about 450).
+        $why = (string) preg_replace('/[^\x20-\x7e]/', '?', $why);
+        throw new RuntimeException('line ' . $this->line() . ': ' . (strlen($why) > 700 ? substr($why, 0, 697) . '...' : $why));
     }
 
     /** @param resource $fh */
@@ -651,12 +653,28 @@ final class RivetSqlDumpFilter
                     $this->capFrom = $nl;   // the DELIMITER line itself is never part of a statement
                     continue;
                 }
+                $this->checkNumberWord($word);
                 $this->token('W', strtoupper($word));
                 $p = $e;
                 continue;
             }
             $this->token('P', $c);
             $p++;
+        }
+    }
+
+    /** A bare word may not be a number with letters written directly after it: the server can read that as two tokens. Quote such a name. */
+    private function checkNumberWord(string $word): void
+    {
+        $bad = preg_match('/^\d+[eE]\d+[A-Za-z_$]/', $word) === 1;
+        if (!$bad && $this->l1 !== null && $this->l2 !== null && $this->l1[0] === 'P') {
+            // the rest of a decimal ("1." / ".") or of a signed exponent ("1e+")
+            $fraction = $this->l1[1] === '.' && !($this->l2[0] === 'Q' || ($this->l2[0] === 'W' && !ctype_digit($this->l2[1][0])));
+            $exponent = ($this->l1[1] === '+' || $this->l1[1] === '-') && $this->l2[0] === 'W' && preg_match('/^\d*E$/', $this->l2[1]) === 1;
+            $bad = ($fraction || $exponent) && preg_match('/^(\d+|[eE]\d+)[A-Za-z_$]/', $word) === 1 && preg_match('/^\d+([eE]\d*)?$/', $word) !== 1;
+        }
+        if ($bad) {
+            $this->fail('a number with letters written directly after it ("' . substr($word, 0, 40) . '") is not accepted in a backup dump');
         }
     }
 
@@ -982,8 +1000,9 @@ final class RivetSqlDumpFilter
         if ($l1 !== null && $l1[0] === 'P' && $l1[1] === '.' && $l2 !== null) {
             // name . name : a qualified reference. First part = schema (or a table/alias/NEW/OLD, which is fine unless it is an existing schema).
             // IT-RT4: the deny list is checked for ANY word before a ".", digit-led names ("1db.users") included; a real number never equals a schema.
-            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))]) && !$this->isOwnSchemaInView(trim($l2[1], '`'), $l2[0] === 'Q')) {
-                $this->fail('a reference to the schema "' . substr(trim($l2[1], '`'), 0, 40) . '" (another database on this server)');
+            $schema = $l2[0] === 'Q' ? str_replace('``', '`', substr($l2[1], 1, max(0, strlen($l2[1]) - 2))) : $l2[1];
+            if (($key = self::identKey($l2)) !== null && isset($this->deny[$key]) && !$this->isOwnSchemaInView($schema, $l2[0] === 'Q')) {
+                $this->fail('a reference to the schema "' . substr($schema, 0, 40) . '" (another database on this server)');
             }
             if ($this->isIdent($l2) && ($this->isIdent([$type, $text]) || ($type === 'P' && $text === '*'))) {
                 $this->sawQual = true;
@@ -1951,6 +1970,154 @@ final class RivetSqlDumpFilter
                 $this->fail('a user function in a trigger/routine body is not accepted (the test import runs as another account)');
             }
         }
+        if ($kind === 'TRIGGER') {
+            if (($t[$bs][0] ?? '') === 'W' && in_array($t[$bs][1], ['FOLLOWS', 'PRECEDES'], true)) {
+                $bs += 2;
+            }
+        } else {
+            while ($bs < $n && $this->isRoutineHeaderToken($t, $bs)) {
+                $bs++;
+            }
+        }
+        if ($bs >= $n) {
+            $this->fail('a trigger/routine without a recognised body statement');
+        }
+        $this->checkBodyStatements($t, $bs);
+    }
+
+    /** A token that may stand between a routine's parameter list and its body. */
+    private function isRoutineHeaderToken(array $t, int $k): bool
+    {
+        [$ty, $tx] = $t[$k];
+        $prev = $t[$k - 1][1] ?? '';
+        if ($ty === 'W' && $tx === 'SET' && $prev !== 'CHARACTER' && ($t[$k + 1][1] ?? '') !== '(') {
+            return false;
+        }
+
+        return $ty === 'S' || ($ty === 'P' && in_array($tx, ['(', ')', ','], true))
+            || ($ty === 'W' && (in_array($tx, self::ROUTINE_HEADER_WORDS, true) || preg_match('/^\d+$/', $tx)
+                || in_array($prev, ['CHARSET', 'SET', 'COLLATE'], true) && preg_match('/^[A-Z][A-Z0-9_]*$/', $tx)));
+    }
+
+    /** The only words a statement inside a trigger / routine body may start with (START and RELEASE: see checkBodyStatements). */
+    private const BODY_STATEMENT_WORDS = ['BEGIN', 'END', 'DECLARE', 'SET', 'IF', 'ELSEIF', 'ELSE', 'CASE', 'WHEN', 'WHILE', 'LOOP', 'REPEAT', 'UNTIL', 'FOR', 'LEAVE',
+        'ITERATE', 'RETURN', 'CALL', 'DO', 'SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'SIGNAL', 'RESIGNAL', 'OPEN', 'FETCH', 'CLOSE', 'COMMIT', 'ROLLBACK',
+        'SAVEPOINT'];
+
+    /**
+     * Allowlist: finds every place a statement can start in the body that begins at token $bs and checks its first word. A statement starts at
+     * the body, after ";", after a block BEGIN, after THEN / ELSE (outside a CASE expression), after DO / LOOP / REPEAT of a loop, after a
+     * "label:" and after the condition list of DECLARE ... HANDLER FOR. Anything not recognised is refused.
+     *
+     * @param list<array{0:string,1:string}> $t
+     */
+    private function checkBodyStatements(array $t, int $bs): void
+    {
+        $n = count($t);
+        $cases = [];    // one entry per open CASE: true = CASE statement, false = CASE expression
+        $start = true;
+        $head = '';
+        // The END that closes a BEGIN block body (a label may follow it) is left out, so that it cannot pass for the END of a CASE left open.
+        $stop = $n;
+        foreach ([$n - 1, $n - 2] as $e) {
+            if (($t[$bs][1] ?? '') === 'BEGIN' && ($t[$e][0] ?? '') === 'W' && $t[$e][1] === 'END') {
+                $stop = $e;
+                break;
+            }
+        }
+        for ($i = $bs; $i < $stop; $i++) {
+            $atStart = $start;
+            $start = false;
+            if ($atStart) {
+                if (in_array($t[$i][0], ['W', 'Q'], true) && ($t[$i + 1][1] ?? '') === ':' && ($t[$i + 2][0] ?? '') === 'W'
+                    && in_array($t[$i + 2][1], ['BEGIN', 'LOOP', 'WHILE', 'REPEAT', 'FOR'], true)) {
+                    $i += 2;   // "label:"
+                }
+                $f = $i;
+                while (($t[$f][0] ?? '') === 'P' && $t[$f][1] === '(') {
+                    $f++;   // "(SELECT ...) UNION ..."
+                }
+                $head = ($t[$f][0] ?? '') === 'W' ? $t[$f][1] : '';
+                $next = ($t[$f + 1][0] ?? '') === 'W' ? $t[$f + 1][1] : '';
+                $ok = $f > $i ? ($head === 'SELECT' || $head === 'WITH')
+                    : ((in_array($head, self::BODY_STATEMENT_WORDS, true) && !($head === 'SET' && $next === 'STATEMENT'))
+                        || ($head === 'START' && $next === 'TRANSACTION') || ($head === 'RELEASE' && $next === 'SAVEPOINT'));
+                if (!$ok) {
+                    $this->fail('a statement starting with "' . substr((string) ($t[$f][1] ?? ''), 0, 40) . '" is not accepted inside a trigger/routine body');
+                }
+            }
+            [$ty, $tx] = $t[$i];
+            if ($ty === 'P' && $tx === ';') {
+                $start = true;
+                continue;
+            }
+            if ($ty !== 'W') {
+                continue;
+            }
+            // "alias.end" is a column name; "1.end" is a number followed by the keyword. "x.case" is always a name, whatever x looks like: counting it
+            // as an opening CASE would leave the later THEN / ELSE unchecked (so would "case.x", below).
+            if (($t[$i - 1][1] ?? '') === '.' && ($tx === 'CASE' || ($t[$i - 2][0] ?? '') === 'Q' || (($t[$i - 2][0] ?? '') === 'W' && !ctype_digit($t[$i - 2][1][0])))) {
+                continue;
+            }
+            $inExpression = $cases !== [] && end($cases) === false;
+            switch ($tx) {
+                case 'CASE':
+                    // "case.x" is a name to the server too. "CASE .5 ..." stays the keyword.
+                    if (($t[$i + 1][1] ?? '') !== '.' || ctype_digit((string) ($t[$i + 2][1] ?? ''))) {
+                        $cases[] = $atStart;
+                    }
+                    break;
+                case 'END':
+                    $next = ($t[$i + 1][0] ?? '') === 'W' ? $t[$i + 1][1] : '';
+                    if ($inExpression) {
+                        array_pop($cases);
+                    } elseif ($next === 'CASE') {
+                        array_pop($cases);
+                        $i++;
+                    } elseif (in_array($next, ['IF', 'LOOP', 'WHILE', 'REPEAT', 'FOR'], true)) {
+                        $i++;
+                    }
+                    break;
+                case 'BEGIN':
+                    if ($atStart) {
+                        if (($t[$i + 1][1] ?? '') === 'NOT' && ($t[$i + 2][1] ?? '') === 'ATOMIC') {
+                            $i += 2;
+                        }
+                        $start = true;
+                    }
+                    break;
+                case 'THEN':
+                case 'ELSE':
+                    $start = !$inExpression;
+                    break;
+                case 'DO':
+                    $start = !$atStart && !$inExpression;
+                    break;
+                case 'LOOP':
+                case 'REPEAT':
+                    $start = $atStart;
+                    break;
+                case 'HANDLER':
+                    if ($head === 'DECLARE' && ($t[$i + 1][1] ?? '') === 'FOR') {
+                        $j = $i + 2;
+                        while ($j < $n) {
+                            $w = $t[$j][1];
+                            $j += $w === 'NOT' ? 2 : ($w === 'SQLSTATE' ? (($t[$j + 1][1] ?? '') === 'VALUE' ? 3 : 2) : 1);
+                            if (($t[$j][1] ?? '') !== ',') {
+                                break;
+                            }
+                            $j++;
+                        }
+                        $i = $j - 1;
+                        $start = true;
+                    }
+                    break;
+            }
+        }
+        // While a CASE expression is open, THEN / ELSE do not start a statement: one still open here means the body was not read as the server reads it.
+        if ($cases !== []) {
+            $this->fail('a CASE without its END in a trigger/routine body');
+        }
     }
 
     /** IT-RT10: the word at $k is a table name: it follows INTO ("INSERT INTO user (id) ..."), so the "(" is a column list, not a call */
@@ -2120,14 +2287,7 @@ final class RivetSqlDumpFilter
                     $k++;   // "label: BEGIN" (the label is a name, the colon cannot start anything else here)
                     continue;
                 }
-                $prev = $t[$k - 1][1] ?? '';
-                $ok = $ty === 'S' || ($ty === 'P' && in_array($tx, ['(', ')', ','], true))
-                    || ($ty === 'W' && (in_array($tx, self::ROUTINE_HEADER_WORDS, true) || preg_match('/^\d+$/', $tx)
-                        || in_array($prev, ['CHARSET', 'SET', 'COLLATE'], true) && preg_match('/^[A-Z][A-Z0-9_]*$/', $tx)));
-                if ($ty === 'W' && $tx === 'SET' && $prev !== 'CHARACTER' && ($t[$k + 1][1] ?? '') !== '(') {
-                    $ok = false;
-                }
-                if (!$ok) {
+                if (!$this->isRoutineHeaderToken($t, $k)) {
                     $this->fail($why . ' (unexpected "' . substr($tx, 0, 30) . '" between the parameter list and BEGIN)');
                 }
             }
@@ -2221,6 +2381,7 @@ final class RivetSqlDumpFilter
                     if ($rest > 1 || ($rest === 1 && !in_array($t[$k + 1][0], ['W', 'Q'], true))) {
                         $this->fail($why . ' (text after the closing END)');
                     }
+                    $this->checkBodyStatements($t, $bs);
                     return;
                 }
                 $ss = $k + 1;

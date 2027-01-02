@@ -67,4 +67,12 @@ for cfg in /rc.conf /etc/rclone.conf /usr/local/x.conf '/opt/../etc/rc.conf' "/s
 done
 rm -rf "$T/units"/*.d; printf 'OFFSITE_METHOD=rclone\nOFFSITE_RCLONE_REMOTE=b2:bkt\nOFFSITE_RCLONE_CONFIG=/etc/itflow/rclone.conf\n' > "$T/offsite.conf"; chmod 600 "$T/offsite.conf"; run >/dev/null
 grep -qx 'ReadWritePaths=-/etc/itflow' "$d/10-offsite.conf" 2>/dev/null && ok "/etc/itflow/rclone.conf still allowed (directory /etc/itflow)" || bad "legit rclone dir lost"
+# rt-it-1: other spellings of the whole filesystem or a system folder are refused too; a real NAS folder with a trailing slash still works
+for dir in '//' '/./' '/var/' '/etc/.' '/etc/systemd' '/home/'; do
+  rm -rf "$T/units"/*.d; printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=%s\n' "$dir" > "$T/offsite.conf"; chmod 600 "$T/offsite.conf"
+  o="$(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only 2>&1)"; r=$?
+  if [[ "$r" == "0" && ! -e "$d/10-offsite.conf" && ( "$o" == *"too broad"* || "$o" == *"not accepted"* ) ]]; then ok "local dir '$dir' gets no drop-in"; else bad "local dir '$dir': rc=$r drop-in=$(cat "$d/10-offsite.conf" 2>/dev/null) :: $o"; fi
+done
+rm -rf "$T/units"/*.d; printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=/mnt/nas/rivetit/\n' > "$T/offsite.conf"; chmod 600 "$T/offsite.conf"; run >/dev/null
+grep -qx 'ReadWritePaths=-/mnt/nas/rivetit/' "$d/10-offsite.conf" 2>/dev/null && ok "a NAS folder with a trailing slash is still allowed" || bad "trailing slash NAS folder lost"
 exit $fail
