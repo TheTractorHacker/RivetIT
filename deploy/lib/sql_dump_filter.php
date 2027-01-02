@@ -296,9 +296,9 @@ final class RivetSqlDumpFilter
 
     public function fail(string $why): never
     {
-        // $why may quote the file: what reaches a terminal or a page is printable and short.
+        // $why may quote the file: what reaches a terminal or a page is printable and bounded (the longest own message is about 450).
         $why = (string) preg_replace('/[^\x20-\x7e]/', '?', $why);
-        throw new RuntimeException('line ' . $this->line() . ': ' . (strlen($why) > 300 ? substr($why, 0, 297) . '...' : $why));
+        throw new RuntimeException('line ' . $this->line() . ': ' . (strlen($why) > 700 ? substr($why, 0, 697) . '...' : $why));
     }
 
     /** @param resource $fh */

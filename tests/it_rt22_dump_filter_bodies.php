@@ -8,6 +8,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/support/test_bootstrap.php';   // the common test bootstrap (never reach the live Redis)
+
 require_once getenv('SQL_FILTER_BASE') ?: dirname(__DIR__) . '/deploy/lib/sql_dump_filter.php';
 
 $failed = 0;
@@ -83,7 +85,7 @@ $refuse('the same in a trigger body', $trigger('SET NEW.`a` = (SELECT 1 FROM `od
 $msg = (string) $run("\x1b]0;x\x07" . str_repeat('A', 2000) . ";\n");
 $msg2 = (string) $run('CREATE TABLE `t` (`a` int) ENGINE=`' . "\x1b[31m" . "`;\n");
 foreach ([$msg, $msg2] as $m) {
-    $check($m !== '' && preg_match('/[^\x20-\x7e]/', $m) === 0 && strlen($m) < 330, 'a message is printable and short');
+    $check($m !== '' && preg_match('/[^\x20-\x7e]/', $m) === 0 && strlen($m) < 730, 'a message is printable and short');
 }
 
 // A dotted CASE is a name, whatever stands before the dot: the statements after it are still checked.
