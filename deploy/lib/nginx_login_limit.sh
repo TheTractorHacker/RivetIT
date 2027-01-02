@@ -25,6 +25,14 @@ limit_req_zone $itflow_login_key zone=itflow_login:10m rate=5r/m;
 CONF
 }
 
+# rivetit_login_limit_directives: a zone file on stdin without comments, blank lines and differences in spacing.
+rivetit_login_limit_directives() { sed -e 's/#.*//' -e 's/[[:space:]]\{1,\}/ /g' -e 's/^ //' -e 's/ $//' -e '/^$/d'; }
+
+# rivetit_login_limit_is_current FILE: FILE holds the directives written above; comments and spacing do not count.
+rivetit_login_limit_is_current() {
+    [[ -f "$1" && "$(rivetit_login_limit_directives < "$1")" == "$(rivetit_login_limit_conf | rivetit_login_limit_directives)" ]]
+}
+
 # rivetit_login_limit_is_legacy FILE: succeeds when FILE holds only the old zone (keyed on $binary_remote_addr, every method), i.e.
 # a file this tooling wrote before IT-DS-29 and may safely replace. A hand-edited file does not match and is left alone.
 rivetit_login_limit_is_legacy() {

@@ -276,7 +276,10 @@ deploy_file() {
 # from scratch (that's install.sh's job).
 require_service_installed() {
     local svc="$1" hint="$2"
-    systemctl list-unit-files "${svc}.service" 2>/dev/null | grep -q "${svc}.service" \
+    # Captured first: "systemctl ... | grep -q" under pipefail fails at random (grep leaves early, systemctl dies writing the rest).
+    local units
+    units="$(systemctl list-unit-files "${svc}.service" 2>/dev/null || true)"
+    grep -qF -- "${svc}.service" <<<"${units}" \
         || die "${svc}.service not found - ${hint}"
 }
 
@@ -298,7 +301,8 @@ PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null ||
 # Prefer the full-version unit when it is installed, otherwise the short name (same rule as deploy/update.sh).
 PHP_FPM_SVC="php${PHP_VER}-fpm"
 PHP_FULL_VER="$(php -r 'echo PHP_VERSION;' 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
-if [[ -n "$PHP_FULL_VER" ]] && systemctl list-unit-files "php${PHP_FULL_VER}-fpm.service" 2>/dev/null | grep -q "php${PHP_FULL_VER}-fpm.service"; then
+PHP_UNITS="$(systemctl list-unit-files "php${PHP_FULL_VER}-fpm.service" 2>/dev/null || true)"
+if [[ -n "$PHP_FULL_VER" ]] && grep -qF -- "php${PHP_FULL_VER}-fpm.service" <<<"$PHP_UNITS"; then
     PHP_FPM_SVC="php${PHP_FULL_VER}-fpm"
 fi
 # END fpm-unit
@@ -312,6 +316,13 @@ require_service_installed "nginx" "install nginx (or run deploy/install.sh) befo
 require_service_installed "mariadb" "install mariadb-server (or run deploy/install.sh) before hardening it."
 
 log "Detected PHP-FPM: ${PHP_FPM_SVC} (conf.d: ${PHP_FPM_CONF_DIR}, socket: ${PHP_SOCK})"
+
+# A rate limit file that will be refused stops the run here, before anything is restarted or changed (step 7 writes the file).
+RATE_LIMIT_DEST="/etc/nginx/conf.d/itflow-rate-limit.conf"
+if ! $SKIP_NGINX && [[ -f "$RATE_LIMIT_DEST" ]] && ! rivetit_login_limit_is_current "$RATE_LIMIT_DEST" \
+    && ! rivetit_login_limit_is_legacy "$RATE_LIMIT_DEST"; then
+    die "Existing ${RATE_LIMIT_DEST} defines a different zone than expected - refusing to overwrite a hand-edited file blindly. Compare and merge manually, or remove it and re-run. Nothing was changed."
+fi
 
 # One apt index refresh up front - ensure_pkg below (fail2ban, ufw,
 # unattended-upgrades) needs a non-stale index, and this is harmless to run
@@ -554,7 +565,8 @@ if ! $SKIP_UFW; then
     if $DRY_RUN; then
         log "[dry-run] would check ufw status and run 'ufw --force enable' if currently inactive (rules above are added either way)"
     else
-        if ufw status | grep -q "Status: active"; then
+        UFW_STATUS="$(ufw status || true)"
+        if grep -q "Status: active" <<<"$UFW_STATUS"; then
             log "ufw is already active - rules above were merged in, not re-enabling."
         else
             announce "About to enable ufw (SSH/HTTP/HTTPS rules above are already in place)."
@@ -621,26 +633,21 @@ if ! $SKIP_NGINX; then
     # http{}-context rate limit zone shared by every RivetIT vhost on this
     # box - lives once per box regardless of how many instances/domains it
     # hosts, since nginx errors on defining the same zone name twice.
-    RATE_LIMIT_DEST="/etc/nginx/conf.d/itflow-rate-limit.conf"
     RATE_LIMIT_TMP="$(mktemp)"
     register_tmpfile "$RATE_LIMIT_TMP"
     rivetit_login_limit_conf > "$RATE_LIMIT_TMP"
     NGINX_CHANGED=false
-    if [[ -f "$RATE_LIMIT_DEST" ]] && ! cmp -s "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST"; then
-        # IT-DS-29: a file an earlier run wrote (the single $binary_remote_addr zone, every method) is upgraded in place; anything else
-        # (a hand-edited file) is still refused rather than overwritten blindly.
-        if rivetit_login_limit_is_legacy "$RATE_LIMIT_DEST"; then
-            log "Upgrading ${RATE_LIMIT_DEST}: the login limit now counts POST requests only."
-            deploy_file "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST" 0644
-            NGINX_CHANGED=true
-        else
-            die "Existing ${RATE_LIMIT_DEST} defines a different zone than expected - refusing to overwrite a hand-edited file blindly. Compare and merge manually, or remove it and re-run."
-        fi
-    elif [[ ! -f "$RATE_LIMIT_DEST" ]]; then
+    if [[ ! -f "$RATE_LIMIT_DEST" ]]; then
         deploy_file "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST" 0644
         NGINX_CHANGED=true
-    else
+    elif rivetit_login_limit_is_current "$RATE_LIMIT_DEST"; then
         log "Already up to date: $RATE_LIMIT_DEST"
+    else
+        # IT-DS-29: a file an earlier run wrote (the single $binary_remote_addr zone, every method) is upgraded in place; the check
+        # before the first step has refused anything else.
+        log "Upgrading ${RATE_LIMIT_DEST}: the login limit now counts POST requests only."
+        deploy_file "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST" 0644
+        NGINX_CHANGED=true
     fi
     rm -f "$RATE_LIMIT_TMP"
 
